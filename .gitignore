@@ -76,6 +76,9 @@ docs/_build/
 .pybuilder/
 target/
 
+# Local ablation worktrees
+.eval-worktrees/
+
 # Jupyter Notebook
 .ipynb_checkpoints
 

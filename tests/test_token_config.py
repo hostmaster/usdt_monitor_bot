@@ -77,6 +77,15 @@ def test_registry_duplicate_symbol_raises():
         registry.register_token(make_token())
 
 
+def test_registry_replace_token_overrides_existing():
+    registry = TokenRegistry()
+    registry.register_token(make_token())
+    replacement = make_token(decimals=8)
+    registry.replace_token(replacement)
+    assert registry.get_token("USDT") is replacement
+    assert registry.get_token("USDT").decimals == 8
+
+
 def test_registry_get_token_by_address():
     registry = TokenRegistry()
     token = make_token()

@@ -35,6 +35,10 @@ class TokenRegistry:
             raise ValueError(f"Token with symbol {token.symbol} already registered")
         self._tokens[token.symbol] = token
 
+    def replace_token(self, token: TokenConfig) -> None:
+        """Insert or replace a token. Environment overrides use this after defaults."""
+        self._tokens[token.symbol] = token
+
     def get_token(self, symbol: str) -> TokenConfig | None:
         """Get token configuration by symbol."""
         return self._tokens.get(symbol.upper())
