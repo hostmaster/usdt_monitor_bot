@@ -69,7 +69,7 @@ usdt_monitor_bot/
 
 ## Requirements
 
-- Python 3.14+
+- Python 3.14 (patch pinned in `.python-version`)
 - Docker and Docker Compose (for containerized deployment)
 - Telegram Bot Token (from [@BotFather](https://t.me/BotFather))
 - Etherscan API Key (from [Etherscan](https://etherscan.io/apis))

@@ -4,13 +4,15 @@ vars:
   IMAGE: ghcr.io/hostmaster/usdt_monitor_bot
   TAG:
     sh: git rev-parse --short HEAD
+  PYTHON_VERSION:
+    sh: tr -d '[:space:]' < .python-version
 
 tasks:
   build:
     desc: Build Docker image (linux/amd64, tagged with git SHA)
     run: once
     cmds:
-      - docker build --platform linux/amd64 -t {{.IMAGE}}:{{.TAG}} .
+      - docker build --platform linux/amd64 --build-arg PYTHON_VERSION={{.PYTHON_VERSION}} -t {{.IMAGE}}:{{.TAG}} .
 
   login:
     desc: Login to GitHub Container Registry (requires CR_PAT env var)
@@ -39,7 +41,7 @@ tasks:
   run:
     desc: Run Docker container
     cmds:
-      - docker compose up --build
+      - PYTHON_VERSION={{.PYTHON_VERSION}} docker compose up --build
 
   deploy:
     desc: Build, push, tag stable, and sync to server

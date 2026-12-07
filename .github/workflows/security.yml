@@ -7,20 +7,25 @@ on:
       - "**.py"
       - "pyproject.toml"
       - "uv.lock"
+      - "baseline.json"
+      - ".python-version"
       - ".github/workflows/security.yml"
   push:
     paths:
       - "**.py"
       - "pyproject.toml"
       - "uv.lock"
+      - "baseline.json"
+      - ".python-version"
       - ".github/workflows/security.yml"
   schedule:
     - cron: "0 6 * * 1"  # Every Monday at 06:00 UTC
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep the weekly scan off the push/PR group so a commit cannot cancel it.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 permissions:
   contents: read
@@ -30,10 +35,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Set up Python 3.14
+      - name: Set up Python
         uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.14.10"
+          python-version-file: .python-version
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
@@ -41,31 +46,30 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        # Upgrade pip to >=26.1 to address CVE-2026-3219 in the runner's
-        # bundled pip (flagged by pip-audit below).
-        # Install from the locked uv.lock so pip-audit audits what ships in
-        # production, not a freshly-resolved set of transitive dependencies.
-        run: |
-          uv pip install --system --upgrade 'pip>=26.1'
-          uv export --frozen --extra security --extra test -o /tmp/requirements.txt
-          uv pip install --system -r /tmp/requirements.txt
+        run: uv sync --frozen --extra security
+
+      - name: Export production requirements
+        # Same set the image installs: locked runtime deps, not the runner
+        # environment and not the test extra.
+        run: uv export --frozen --no-dev --no-emit-project -o /tmp/requirements.txt
+
       - name: Run Bandit
+        run: uv run bandit --baseline baseline.json -r usdt_monitor_bot/
+
+      - name: Verify Bandit baseline matches a fresh scan
         run: |
-          bandit --baseline baseline.json -r usdt_monitor_bot/
-      - name: Verify Bandit baseline is current
-        run: |
-          bandit -r usdt_monitor_bot/ -f json -o /tmp/bandit-fresh.json -q
+          uv run bandit -r usdt_monitor_bot/ -f json -o /tmp/bandit-fresh.json -q
           python -c "
           import json, sys
           with open('baseline.json') as f:
               baseline = json.load(f)
           with open('/tmp/bandit-fresh.json') as f:
               fresh = json.load(f)
-          if baseline.get('errors') != fresh.get('errors'):
-              print('baseline.json is stale (errors differ); regenerate with:', file=sys.stderr)
+          if baseline.get('results') != fresh.get('results'):
+              print('baseline.json results differ from a fresh scan; regenerate with:', file=sys.stderr)
               print('  bandit -r usdt_monitor_bot/ -f json -o baseline.json', file=sys.stderr)
               sys.exit(1)
           "
+
       - name: Check dependencies for known vulnerabilities
-        run: |
-          pip-audit .
+        run: uv run pip-audit -r /tmp/requirements.txt

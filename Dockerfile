@@ -1,4 +1,8 @@
-FROM python:3.14.5-alpine3.22
+# Interpreter patch is .python-version, passed in as PYTHON_VERSION.
+# alpine3.24 is the base OS for that image line. It has to be a published
+# pair for the pinned patch (python:<patch>-alpine3.24).
+ARG PYTHON_VERSION
+FROM python:${PYTHON_VERSION}-alpine3.24
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
