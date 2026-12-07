@@ -6,14 +6,18 @@ on:
     paths:
       - "**.py"
       - "pyproject.toml"
+      - "uv.lock"
       - "tests/**"
+      - ".github/workflows/test.yml"
   push:
     branches:
       - main
     paths:
       - "**.py"
       - "pyproject.toml"
+      - "uv.lock"
       - "tests/**"
+      - ".github/workflows/test.yml"
   workflow_dispatch:
 
 concurrency:
@@ -33,7 +37,8 @@ jobs:
       - name: Set up Python 3.14
         uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.14.10"
+          # Same patch as the runtime image (Dockerfile FROM python:3.14.5-alpine3.22).
+          python-version: "3.14.5"
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
@@ -41,19 +46,15 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: |
-          uv pip install --system -e ".[test]"
+        run: uv sync --frozen --extra test
 
       - name: Run tests
-        run: |
-          python -m pytest tests/ --tb=short --junitxml=test-results.xml
+        run: uv run pytest tests/ --tb=short --junitxml=test-results.xml
 
       - name: Upload test results
         uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: test-results
-          path: |
-            test-results.xml
-            .pytest_cache/
+          path: test-results.xml
           retention-days: 7
