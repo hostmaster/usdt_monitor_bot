@@ -8,6 +8,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "usdt_monitor_bot/**"
+      - ".python-version"
       - ".github/workflows/docker.yml"
   push:
     branches: ["main"]
@@ -16,6 +17,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "usdt_monitor_bot/**"
+      - ".python-version"
       - ".github/workflows/docker.yml"
   workflow_dispatch:
 
@@ -54,6 +56,10 @@ jobs:
           tags: |
             type=sha,prefix=,format=short
 
+      - name: Read Python version
+        id: python-version
+        run: echo "version=$(tr -d '[:space:]' < .python-version)" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
 
@@ -62,6 +68,8 @@ jobs:
         with:
           context: .
           push: ${{ github.event_name == 'push' }}
+          build-args: |
+            PYTHON_VERSION=${{ steps.python-version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           labels: ${{ steps.meta.outputs.labels }}

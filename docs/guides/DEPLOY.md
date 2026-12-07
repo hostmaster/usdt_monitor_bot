@@ -34,7 +34,7 @@ Replace the placeholder values with your actual API keys. Blockscout is used as 
 1. Build and start the container:
 
 ```bash
-docker compose up -d
+PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" docker compose up -d
 ```
 
 This will:
@@ -61,7 +61,7 @@ docker compose down
 1. Build the Docker image:
 
 ```bash
-docker build -t usdt-monitor-bot .
+docker build --build-arg PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" -t usdt-monitor-bot .
 ```
 
 2. Run the container:
@@ -96,14 +96,14 @@ To update the bot to a new version:
 2. Rebuild the Docker image:
 
 ```bash
-docker compose build
+PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" docker compose build
 ```
 
 3. Restart the container:
 
 ```bash
 docker compose down
-docker compose up -d
+PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" docker compose up -d
 ```
 
 ## Troubleshooting

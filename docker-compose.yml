@@ -3,6 +3,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # Patch from .python-version. Empty makes the image name invalid.
+      args:
+        PYTHON_VERSION: ${PYTHON_VERSION:-}
     container_name: usdt_monitor_bot
     env_file:
       - .env
