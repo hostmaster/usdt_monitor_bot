@@ -18,7 +18,6 @@ A Telegram bot that monitors Ethereum addresses for incoming USDT (Tether) and U
   - Real-time risk scoring (0-100)
   - Historical transaction pattern analysis
   - Enhanced notifications with risk warnings
-  - [View Documentation →](./docs/features/spam-detection/)
 
 ### Developer Experience
 - **Simple Command Interface** - Easy-to-use Telegram commands
@@ -27,8 +26,6 @@ A Telegram bot that monitors Ethereum addresses for incoming USDT (Tether) and U
 - **Dockerized Deployment** - Easy containerized deployment
 - **Comprehensive Testing** - Full test coverage with async support
 - **Automatic Database Migration** - Seamless schema updates
-
-📚 **[View All Features Documentation →](./docs/features/)**
 
 ## Commands
 
@@ -68,11 +65,7 @@ usdt_monitor_bot/
 ```
 
 📚 **Documentation:**
-- `docs/` - Complete documentation index
-- `docs/features/` - Feature documentation
 - `docs/guides/` - User guides and deployment
-- `docs/debug/` - Spam detector debugging and quick reference
-- `docs/examples/` - Code examples and usage scenarios
 
 ## Requirements
 
