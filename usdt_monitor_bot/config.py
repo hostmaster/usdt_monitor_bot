@@ -19,6 +19,28 @@ from usdt_monitor_bot.token_config import TokenConfig, TokenRegistry
 # Required environment variables
 REQUIRED_ENV_VARS = ("TELEGRAM_BOT_TOKEN", "ETHERSCAN_API_KEY")
 
+# Env overrides applied only when the variable is set. Keys are SpamDetector
+# config fields. Bool flags are intentionally absent.
+SPAM_FLOAT_ENV_KEYS: tuple[tuple[str, str], ...] = (
+    ("SPAM_DUST_THRESHOLD_USD", "dust_threshold_usd"),
+    ("SPAM_TIMING_WEIGHT", "timing_weight"),
+    ("SPAM_SIMILARITY_WEIGHT", "similarity_weight"),
+    ("SPAM_NEW_ADDRESS_WEIGHT", "new_address_weight"),
+    ("SPAM_BRAND_NEW_CONTRACT_WEIGHT", "brand_new_contract_weight"),
+    ("SPAM_DUST_RISK_WEIGHT", "dust_risk_weight"),
+    ("SPAM_ZERO_VALUE_WEIGHT", "zero_value_weight"),
+    ("SPAM_RAPID_CYCLING_WEIGHT", "rapid_cycling_weight"),
+    ("SPAM_RAPID_CYCLING_WINDOW", "rapid_cycling_window"),
+    ("SPAM_TIMING_WINDOW", "suspicious_time_window"),
+)
+SPAM_INT_ENV_KEYS: tuple[tuple[str, str], ...] = (
+    ("SPAM_PREFIX_MATCH_THRESHOLD", "prefix_match_threshold"),
+    ("SPAM_SUFFIX_MATCH_THRESHOLD", "suffix_match_threshold"),
+    ("SPAM_MIN_BLOCKS_FOR_ADDRESS_AGE", "min_blocks_for_address_age"),
+    ("SPAM_SCORE_THRESHOLD", "suspicious_score_threshold"),
+    ("SPAM_RAPID_CYCLING_THRESHOLD", "rapid_cycling_threshold"),
+)
+
 # Define a data directory: prefer /app/data in containers, then XDG data home,
 # then a temp directory as last resort (e.g. in tests).
 if os.path.exists("/app"):
@@ -266,30 +288,11 @@ def load_config() -> BotConfig:
     spam_detection_debug = spam_debug_env in ("true", "1", "yes", "on")
 
     # Spam detector threshold overrides — only include keys whose env var is set
-    _spam_float_keys = [
-        ("SPAM_DUST_THRESHOLD_USD", "dust_threshold_usd"),
-        ("SPAM_TIMING_WEIGHT", "timing_weight"),
-        ("SPAM_SIMILARITY_WEIGHT", "similarity_weight"),
-        ("SPAM_NEW_ADDRESS_WEIGHT", "new_address_weight"),
-        ("SPAM_BRAND_NEW_CONTRACT_WEIGHT", "brand_new_contract_weight"),
-        ("SPAM_DUST_RISK_WEIGHT", "dust_risk_weight"),
-        ("SPAM_ZERO_VALUE_WEIGHT", "zero_value_weight"),
-        ("SPAM_RAPID_CYCLING_WEIGHT", "rapid_cycling_weight"),
-        ("SPAM_RAPID_CYCLING_WINDOW", "rapid_cycling_window"),
-        ("SPAM_TIMING_WINDOW", "suspicious_time_window"),
-    ]
-    _spam_int_keys = [
-        ("SPAM_PREFIX_MATCH_THRESHOLD", "prefix_match_threshold"),
-        ("SPAM_SUFFIX_MATCH_THRESHOLD", "suffix_match_threshold"),
-        ("SPAM_MIN_BLOCKS_FOR_ADDRESS_AGE", "min_blocks_for_address_age"),
-        ("SPAM_SCORE_THRESHOLD", "suspicious_score_threshold"),
-        ("SPAM_RAPID_CYCLING_THRESHOLD", "rapid_cycling_threshold"),
-    ]
     spam_detector_config: dict = {}
-    for env_var, key in _spam_float_keys:
+    for env_var, key in SPAM_FLOAT_ENV_KEYS:
         if os.getenv(env_var):
             spam_detector_config[key] = _get_env_float(env_var, 0.0)
-    for env_var, key in _spam_int_keys:
+    for env_var, key in SPAM_INT_ENV_KEYS:
         if os.getenv(env_var):
             spam_detector_config[key] = _get_env_int(env_var, 0)
     if spam_detector_config:
@@ -355,7 +358,7 @@ def load_config() -> BotConfig:
             display_name="USDT",
             explorer_url=f"https://etherscan.io/token/{final_contract}",
         )
-        config.token_registry.register_token(usdt_config)
+        config.token_registry.replace_token(usdt_config)
         env_overrides.append("USDT")
 
     # USDC overrides
@@ -372,7 +375,7 @@ def load_config() -> BotConfig:
             display_name="USDC",
             explorer_url=f"https://etherscan.io/token/{final_contract}",
         )
-        config.token_registry.register_token(usdc_config)
+        config.token_registry.replace_token(usdc_config)
         env_overrides.append("USDC")
 
     # Single INFO log for config summary

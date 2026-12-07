@@ -76,6 +76,9 @@ docs/_build/
 .pybuilder/
 target/
 
+# Local ablation worktrees
+.eval-worktrees/
+
 # Jupyter Notebook
 .ipynb_checkpoints
 
@@ -171,5 +174,4 @@ cython_debug/
 !requirements.txt
 .env
 
-.claude  
-CLAUDE.md
+.claude
