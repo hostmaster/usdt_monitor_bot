@@ -3,9 +3,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      # Patch from .python-version. Empty makes the image name invalid.
+      # Patch from .python-version when set. The default matches that pin so
+      # `docker compose build` still names a real image.
       args:
-        PYTHON_VERSION: ${PYTHON_VERSION:-}
+        PYTHON_VERSION: ${PYTHON_VERSION:-3.14.10}
     container_name: usdt_monitor_bot
     env_file:
       - .env
