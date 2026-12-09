@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-from datetime import datetime
 
 import aiohttp
 from aiohttp import ClientTimeout, TCPConnector
@@ -14,35 +13,17 @@ from usdt_monitor_bot.blockchain_provider import (
 from usdt_monitor_bot.config import BotConfig
 from usdt_monitor_bot.constants import FAR_FUTURE_BLOCK, MAX_VALID_BLOCK_NUMBER
 from usdt_monitor_bot.etherscan import AdaptiveRateLimiter
+from usdt_monitor_bot.token_transfer import (
+    TokenTransferBatch,
+    parse_token_transfer_batch,
+    result_list,
+)
 
 
 class BlockscoutError(ProviderError):
     """Raised when the Blockscout API returns an error."""
 
     pass
-
-
-def _normalize_tx(tx: dict) -> dict:
-    """Normalize a Blockscout transaction dict to Etherscan field shape."""
-    result = dict(tx)
-    # blockNumber may be int → str
-    if "blockNumber" in result and not isinstance(result["blockNumber"], str):
-        result["blockNumber"] = str(result["blockNumber"])
-    # timeStamp may be ISO datetime string → unix timestamp string
-    ts = result.get("timeStamp", "")
-    if ts and not str(ts).lstrip("-").isdigit():
-        try:
-            dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-            result["timeStamp"] = str(int(dt.timestamp()))
-        except (ValueError, AttributeError):
-            pass
-    # Ensure required fields exist
-    for field in ("gas", "gasPrice", "gasUsed", "nonce", "confirmations"):
-        result.setdefault(field, "0")
-    result.setdefault("tokenName", "")
-    result.setdefault("tokenSymbol", "")
-    result.setdefault("tokenDecimal", "0")
-    return result
 
 
 class BlockscoutClient:
@@ -94,8 +75,13 @@ class BlockscoutClient:
                 self._session = self._create_session()
 
     async def get_token_transactions(
-        self, contract_address: str, address: str, start_block: int = 0
-    ) -> list[dict]:
+        self,
+        contract_address: str,
+        address: str,
+        start_block: int = 0,
+        *,
+        token_symbol: str = "",
+    ) -> TokenTransferBatch:
         await self._ensure_session()
         await self._rate_limiter.wait()
 
@@ -126,10 +112,14 @@ class BlockscoutClient:
                 if data.get("status") != "1":
                     message = data.get("message", "Unknown error")
                     if "No transactions found" in message:
-                        return []
+                        await self._rate_limiter.on_success()
+                        return TokenTransferBatch(transfers=[], max_block_seen=0)
                     raise BlockscoutError(f"API error: {message}")
-                self._rate_limiter.on_success()
-                return [_normalize_tx(tx) for tx in data.get("result", [])]
+                rows = result_list(data)
+                if rows is None:
+                    raise BlockscoutError("Token transfer result was not a list")
+                await self._rate_limiter.on_success()
+                return parse_token_transfer_batch(rows, token_symbol)
         except ValueError as e:
             raise BlockscoutError(f"Invalid JSON response: {e}") from e
 
@@ -157,7 +147,7 @@ class BlockscoutClient:
                 block_number = int(result, 16)
                 if not (0 < block_number <= MAX_VALID_BLOCK_NUMBER):
                     return None
-                self._rate_limiter.on_success()
+                await self._rate_limiter.on_success()
                 return block_number
         except (ValueError, TypeError):
             return None
@@ -200,7 +190,7 @@ class BlockscoutClient:
                 parsed = int(block_number)
                 if not (0 < parsed <= MAX_VALID_BLOCK_NUMBER):
                     return None
-                self._rate_limiter.on_success()
+                await self._rate_limiter.on_success()
                 return parsed
         except (ValueError, TypeError, KeyError):
             return None

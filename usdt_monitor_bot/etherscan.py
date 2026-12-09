@@ -24,6 +24,11 @@ from tenacity import (
 # Local
 from usdt_monitor_bot.config import BotConfig
 from usdt_monitor_bot.constants import FAR_FUTURE_BLOCK, MAX_VALID_BLOCK_NUMBER
+from usdt_monitor_bot.token_transfer import (
+    TokenTransferBatch,
+    parse_token_transfer_batch,
+    result_list,
+)
 
 # Backwards-compatible alias. The canonical constant lives in
 # usdt_monitor_bot.constants; kept here so existing imports (and tests)
@@ -323,13 +328,20 @@ class EtherscanClient:
     _TOKEN_TX_PAGE_SIZE = 1000
 
     async def get_token_transactions(
-        self, contract_address: str, address: str, start_block: int = 0
-    ) -> list[dict]:
+        self,
+        contract_address: str,
+        address: str,
+        start_block: int = 0,
+        *,
+        token_symbol: str = "",
+    ) -> TokenTransferBatch:
         """
         Get token transactions for an address from a specific block number.
 
         Paginates automatically through all pages using a page size of
         _TOKEN_TX_PAGE_SIZE (1,000) to stay within Etherscan's free-tier limit.
+        Page size is the raw API row count. Rows that fail parsing are dropped
+        after pagination and do not shorten a page.
 
         The API may return duplicate transaction hashes: the same tx can appear
         in multiple token responses, or multiple transfer events for one token in
@@ -339,9 +351,10 @@ class EtherscanClient:
             contract_address: The token contract address
             address: The address to check transactions for
             start_block: The block number to start checking from
+            token_symbol: Registry symbol for this contract. Not read from the payload.
 
         Returns:
-            List of transaction dictionaries
+            Parsed transfers and the highest in-range block seen in the payload.
 
         Raises:
             EtherscanRateLimitError: If the API rate limit is exceeded
@@ -358,7 +371,7 @@ class EtherscanClient:
             if len(page_results) < self._TOKEN_TX_PAGE_SIZE:
                 break
             page += 1
-        return all_results
+        return parse_token_transfer_batch(all_results, token_symbol)
 
     @retry(
         stop=stop_after_attempt(5),  # Attempt 5 times in total (1 initial + 4 retries)
@@ -453,7 +466,10 @@ class EtherscanClient:
                     # For other API-level errors (e.g., "Invalid API Key"), raise a generic EtherscanError.
                     raise EtherscanError(error_details)
 
-                return data.get("result", [])
+                rows = result_list(data)
+                if rows is None:
+                    raise EtherscanError("Token transfer result was not a list")
+                return rows
 
         # The @retry decorator will handle ClientError and TimeoutError.
         # We only need to catch other exceptions like JSON decoding errors.

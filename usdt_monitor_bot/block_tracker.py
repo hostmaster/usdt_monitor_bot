@@ -1,6 +1,7 @@
 """Block number tracking and determination for transaction checking."""
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -28,7 +29,7 @@ class BlockTracker:
         self,
         start_block: int,
         new_last_block: int,
-        raw_transactions: list[dict],
+        raw_transactions: Sequence[object],
         address_lower: str,
         latest_block: int | None = None,
     ) -> BlockDeterminationResult:
@@ -111,7 +112,7 @@ class BlockTracker:
     def handle_latest_block_unavailable(
         start_block: int,
         new_last_block: int,
-        raw_transactions: list[dict],
+        raw_transactions: Sequence[object],
         address_lower: str,
     ) -> BlockDeterminationResult:
         """

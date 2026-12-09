@@ -6,7 +6,7 @@ import aiohttp
 import pytest
 
 from tests.conftest import make_json_session_mock
-from usdt_monitor_bot.blockscout import BlockscoutClient, BlockscoutError, _normalize_tx
+from usdt_monitor_bot.blockscout import BlockscoutClient, BlockscoutError
 
 CONTRACT = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 ADDRESS = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -18,37 +18,6 @@ def mock_config():
     config.blockscout_base_url = "https://eth.blockscout.com/api"
     config.blockscout_api_key = None
     return config
-
-
-# --- _normalize_tx ---
-
-
-def test_normalize_tx_int_block_number():
-    tx = {"blockNumber": 12345, "timeStamp": "1678886400"}
-    result = _normalize_tx(tx)
-    assert result["blockNumber"] == "12345"
-
-
-def test_normalize_tx_iso_timestamp():
-    tx = {"blockNumber": "12345", "timeStamp": "2023-03-15T12:00:00Z"}
-    result = _normalize_tx(tx)
-    # Should be a numeric unix timestamp string
-    assert result["timeStamp"].isdigit()
-    assert int(result["timeStamp"]) > 1_600_000_000
-
-
-def test_normalize_tx_already_unix_timestamp():
-    tx = {"blockNumber": "12345", "timeStamp": "1678886400"}
-    result = _normalize_tx(tx)
-    assert result["timeStamp"] == "1678886400"
-
-
-def test_normalize_tx_default_fields():
-    tx = {"blockNumber": "12345", "timeStamp": "1678886400"}
-    result = _normalize_tx(tx)
-    assert result["gas"] == "0"
-    assert result["gasPrice"] == "0"
-    assert result["tokenDecimal"] == "0"
 
 
 # --- get_token_transactions ---
@@ -72,9 +41,10 @@ async def test_get_token_transactions_success(mock_config, monkeypatch):
 
     result = await client.get_token_transactions(CONTRACT, ADDRESS, start_block=0)
 
-    assert len(result) == 1
-    assert result[0]["hash"] == "0xtx1"
-    assert result[0]["blockNumber"] == "19000000"
+    assert len(result.transfers) == 1
+    assert result.transfers[0].tx_hash == "0xtx1"
+    assert result.transfers[0].block_number == 19000000
+    assert result.transfers[0].value_raw == "1000000"
 
 
 async def test_get_token_transactions_empty(mock_config):
@@ -84,8 +54,21 @@ async def test_get_token_transactions_empty(mock_config):
     client = BlockscoutClient(mock_config)
     client._session = mock_session
 
+    client._rate_limiter.on_success = AsyncMock()
     result = await client.get_token_transactions(CONTRACT, ADDRESS)
-    assert result == []
+    assert result.transfers == []
+    client._rate_limiter.on_success.assert_awaited_once()
+
+
+async def test_get_token_transactions_missing_result_raises(mock_config):
+    mock_session = make_json_session_mock({"status": "1", "message": "OK"})
+    client = BlockscoutClient(mock_config)
+    client._session = mock_session
+    client._rate_limiter.on_success = AsyncMock()
+
+    with pytest.raises(BlockscoutError, match="result was not a list"):
+        await client.get_token_transactions(CONTRACT, ADDRESS)
+    client._rate_limiter.on_success.assert_not_awaited()
 
 
 async def test_get_token_transactions_api_error(mock_config):
@@ -102,8 +85,10 @@ async def test_get_token_transactions_http_429(mock_config):
     client = BlockscoutClient(mock_config)
     client._session = mock_session
 
+    client._rate_limiter.on_success = AsyncMock()
     with pytest.raises(BlockscoutError, match="Rate limit"):
         await client.get_token_transactions(CONTRACT, ADDRESS)
+    client._rate_limiter.on_success.assert_not_awaited()
 
 
 async def test_get_token_transactions_http_500(mock_config):

@@ -9,9 +9,11 @@ import pytest
 from usdt_monitor_bot.blockchain_provider import (
     ProviderCircuitBreaker,
     ProviderError,
+    ProviderParseError,
     WithFallback,
 )
 from usdt_monitor_bot.etherscan import EtherscanError
+from usdt_monitor_bot.token_transfer import TokenTransfer, TokenTransferBatch
 
 CONTRACT = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 ADDRESS = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -51,11 +53,63 @@ async def test_primary_success_no_fallback_called():
     fallback = _make_provider(txs=[])
     client = WithFallback(primary=primary, fallbacks=[fallback])
 
-    result = await client.get_token_transactions(CONTRACT, ADDRESS)
+    result = await client.get_token_transactions(
+        CONTRACT, ADDRESS, token_symbol="USDT"
+    )
 
     assert result == SAMPLE_TXS
-    primary.get_token_transactions.assert_awaited_once()
+    primary.get_token_transactions.assert_awaited_once_with(
+        CONTRACT, ADDRESS, 0, token_symbol="USDT"
+    )
     fallback.get_token_transactions.assert_not_awaited()
+
+
+def _transfer_batch(*, dropped_count: int = 0) -> TokenTransferBatch:
+    transfer = TokenTransfer(
+        tx_hash="0x1",
+        from_address="0xsender",
+        to_address=ADDRESS,
+        value_raw="1",
+        block_number=100,
+        timestamp=1678886400,
+        token_symbol="USDT",
+    )
+    if dropped_count:
+        return TokenTransferBatch(
+            transfers=[], max_block_seen=100, dropped_count=dropped_count
+        )
+    return TokenTransferBatch(transfers=[transfer], max_block_seen=100)
+
+
+async def test_total_parse_failure_uses_fallback():
+    primary = _make_provider()
+    primary.get_token_transactions = AsyncMock(
+        return_value=_transfer_batch(dropped_count=2)
+    )
+    fallback = _make_provider()
+    good = _transfer_batch()
+    fallback.get_token_transactions = AsyncMock(return_value=good)
+    client = WithFallback(primary=primary, fallbacks=[fallback], failure_threshold=1)
+
+    result = await client.get_token_transactions(CONTRACT, ADDRESS, token_symbol="USDT")
+
+    assert result is good
+    fallback.get_token_transactions.assert_awaited_once()
+
+
+async def test_total_parse_failure_on_every_provider_raises():
+    primary = _make_provider()
+    primary.get_token_transactions = AsyncMock(
+        return_value=_transfer_batch(dropped_count=2)
+    )
+    fallback = _make_provider()
+    fallback.get_token_transactions = AsyncMock(
+        return_value=_transfer_batch(dropped_count=1)
+    )
+    client = WithFallback(primary=primary, fallbacks=[fallback], failure_threshold=1)
+
+    with pytest.raises(ProviderParseError):
+        await client.get_token_transactions(CONTRACT, ADDRESS)
 
 
 async def test_primary_fails_fallback_called():

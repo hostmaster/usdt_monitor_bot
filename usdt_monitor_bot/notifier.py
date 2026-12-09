@@ -17,6 +17,7 @@ from aiogram.utils.markdown import hbold, hcode, hlink
 # Local
 from usdt_monitor_bot.config import BotConfig, TokenConfig
 from usdt_monitor_bot.spam_detector import RiskAnalysis
+from usdt_monitor_bot.token_transfer import TokenTransfer
 
 # Constants
 ALLOWED_FUTURE_TIME_SECONDS = 3600  # 1 hour in seconds, for clock drift tolerance
@@ -153,7 +154,7 @@ class NotificationService:
     async def send_token_notification(
         self,
         user_id: int,
-        tx: dict,
+        tx: TokenTransfer,
         token_type: str,
         monitored_address: str,
         risk_analysis: RiskAnalysis | None = None,
@@ -163,14 +164,10 @@ class NotificationService:
 
         Args:
             user_id: The Telegram user ID to send the notification to
-            tx: The transaction data from Etherscan
+            tx: Parsed token transfer. ``value_raw`` is still base units.
             token_type: The token symbol (e.g. 'USDT', 'USDC')
             monitored_address: The address being monitored
         """
-        if not tx:
-            logging.debug("Empty tx data, skip notification")
-            return
-
         _send_failed = False
         try:
             # Validate user_id
@@ -184,35 +181,32 @@ class NotificationService:
                 logging.debug(f"Unknown token: {token_type}")
                 return
 
-            # Add monitored address to transaction data for message formatting
-            tx_data = dict(tx)
-            # monitored_address is now a parameter
-
             # Ensure monitored_address is lowercased for consistent comparison
             monitored_address_lower = monitored_address.lower()
 
             # Handle self-transfers (when from and to are the same address)
             # Ensure all address comparisons are case-insensitive
-            tx_from_lower = tx_data.get("from", "").lower()
-            tx_to_lower = tx_data.get("to", "").lower()
+            tx_from_lower = tx.from_address.lower()
+            tx_to_lower = tx.to_address.lower()
 
             if tx_from_lower == tx_to_lower:
                 is_incoming = False  # Treat self-transfers as outgoing
-                logging.debug(f"Self-transfer: {tx_data.get('hash', 'N/A')[:16]}...")
+                logging.debug(f"Self-transfer: {tx.tx_hash[:16]}...")
             else:
                 is_incoming = monitored_address_lower == tx_to_lower
 
             # Select the address to show based on transaction direction
-            address_to_show = tx_data.get("from", "") if is_incoming else tx_data.get("to", "")
+            address_to_show = tx.from_address if is_incoming else tx.to_address
 
-            # Format the message using token-specific configuration
+            # Format the message using token-specific configuration.
+            # value_raw is base units; _format_token_message divides by decimals.
             message = self._format_token_message(
-                tx_data["hash"],
-                address_to_show,  # This is already correctly selected
-                float(tx_data["value"]),
+                tx.tx_hash,
+                address_to_show,
+                float(tx.value_raw),
                 token_config,
                 is_incoming,
-                int(tx_data["timeStamp"]),
+                tx.timestamp,
                 risk_analysis,
             )
 
@@ -225,13 +219,13 @@ class NotificationService:
                         parse_mode=ParseMode.HTML,
                         disable_web_page_preview=True,
                     )
-                    logging.info(f"Notify user={user_id} tx={tx.get('hash', 'N/A')[:16]}...")
+                    logging.info(f"Notify user={user_id} tx={tx.tx_hash[:16]}...")
                 except Exception as e:
                     logging.error(f"Send failed user={user_id}: {e}")
                     _send_failed = True
                     raise
             else:
-                logging.debug(f"Format failed, skip notify for tx={tx.get('hash', 'N/A')[:16]}")
+                logging.debug(f"Format failed, skip notify for tx={tx.tx_hash[:16]}")
 
         except Exception as e:
             logging.error(f"Notify error user={user_id}: {e}", exc_info=True)
