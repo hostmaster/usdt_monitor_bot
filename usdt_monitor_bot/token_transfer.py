@@ -57,14 +57,15 @@ def _canonical_fields(raw: dict) -> dict:
     the parsers below accept both.
     """
     if "transaction_hash" in raw or "block_timestamp" in raw:
-        value = raw.get("value")
+        # Leave missing value and timestamp unset. Substituting "0" would
+        # keep the row, so a renamed Moralis field would not fail over.
         return {
             "hash": raw.get("transaction_hash") or "",
             "from": raw.get("from_address") or "",
             "to": raw.get("to_address") or "",
-            "value": "0" if value is None else value,
+            "value": raw.get("value"),
             "blockNumber": raw.get("block_number", 0),
-            "timeStamp": raw.get("block_timestamp") or "0",
+            "timeStamp": raw.get("block_timestamp"),
         }
     return raw
 
@@ -189,6 +190,20 @@ def parse_token_transfer(raw: dict, token_symbol: str) -> TokenTransfer | None:
         timestamp=timestamp,
         token_symbol=token_symbol,
     )
+
+
+def result_list(data: object) -> list | None:
+    """Return ``data["result"]`` when it is a list.
+
+    A missing key, null, or other type is not an empty page. Callers must
+    fail the request so a renamed field cannot look like "no transfers".
+    """
+    if not isinstance(data, dict):
+        return None
+    result = data.get("result")
+    if isinstance(result, list):
+        return result
+    return None
 
 
 def parse_token_transfer_batch(rows: list, token_symbol: str) -> TokenTransferBatch:

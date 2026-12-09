@@ -58,6 +58,15 @@ async def test_get_token_transactions_empty(mock_config):
     assert result.transfers == []
 
 
+async def test_get_token_transactions_missing_result_raises(mock_config):
+    mock_session = make_json_session_mock({"cursor": None})
+    client = MoralisClient(mock_config)
+    client._session = mock_session
+
+    with pytest.raises(MoralisError, match="result was not a list"):
+        await client.get_token_transactions(CONTRACT, ADDRESS)
+
+
 async def test_get_token_transactions_401_raises(mock_config):
     mock_session = make_json_session_mock({"message": "Invalid API key"}, status=401)
     client = MoralisClient(mock_config)

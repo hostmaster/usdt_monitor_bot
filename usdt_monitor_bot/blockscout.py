@@ -13,7 +13,11 @@ from usdt_monitor_bot.blockchain_provider import (
 from usdt_monitor_bot.config import BotConfig
 from usdt_monitor_bot.constants import FAR_FUTURE_BLOCK, MAX_VALID_BLOCK_NUMBER
 from usdt_monitor_bot.etherscan import AdaptiveRateLimiter
-from usdt_monitor_bot.token_transfer import TokenTransferBatch, parse_token_transfer_batch
+from usdt_monitor_bot.token_transfer import (
+    TokenTransferBatch,
+    parse_token_transfer_batch,
+    result_list,
+)
 
 
 class BlockscoutError(ProviderError):
@@ -111,8 +115,11 @@ class BlockscoutClient:
                         await self._rate_limiter.on_success()
                         return TokenTransferBatch(transfers=[], max_block_seen=0)
                     raise BlockscoutError(f"API error: {message}")
+                rows = result_list(data)
+                if rows is None:
+                    raise BlockscoutError("Token transfer result was not a list")
                 await self._rate_limiter.on_success()
-                return parse_token_transfer_batch(data.get("result", []), token_symbol)
+                return parse_token_transfer_batch(rows, token_symbol)
         except ValueError as e:
             raise BlockscoutError(f"Invalid JSON response: {e}") from e
 

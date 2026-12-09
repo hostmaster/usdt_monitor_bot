@@ -166,6 +166,55 @@ async def test_get_token_transactions_empty(
     assert mock_session_get.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"status": "1", "message": "OK"},
+        {"status": "1", "message": "OK", "result": None},
+        {"status": "1", "message": "OK", "result": {"data": []}},
+    ],
+)
+async def test_get_token_transactions_missing_result_list_raises(
+    etherscan_client_with_mocked_session, mock_aiohttp_session, body
+):
+    """status=1 without a result list is a provider failure, not an empty page."""
+    client = etherscan_client_with_mocked_session
+    mock_response = mock_aiohttp_session.get.return_value.__aenter__.return_value
+    mock_response.status = 200
+    mock_response.json = AsyncMock(return_value=body)
+
+    with pytest.raises(EtherscanError, match="result was not a list"):
+        await client.get_token_transactions("0xusdt", "0xabc", 0)
+    assert mock_aiohttp_session.get.call_count == 1
+
+
+async def test_get_token_transactions_missing_result_on_later_page_raises(
+    etherscan_client_with_mocked_session, mock_aiohttp_session
+):
+    """A later page with no result list must not return the earlier page as complete."""
+    client = etherscan_client_with_mocked_session
+    page_size = client._TOKEN_TX_PAGE_SIZE
+    full_page = [_raw_tx(i) for i in range(page_size)]
+
+    response1_ctx = AsyncMock()
+    response1 = AsyncMock(status=200)
+    response1.json = AsyncMock(
+        return_value={"status": "1", "message": "OK", "result": full_page}
+    )
+    response1_ctx.__aenter__.return_value = response1
+
+    response2_ctx = AsyncMock()
+    response2 = AsyncMock(status=200)
+    response2.json = AsyncMock(return_value={"status": "1", "message": "OK"})
+    response2_ctx.__aenter__.return_value = response2
+
+    mock_aiohttp_session.get.side_effect = [response1_ctx, response2_ctx]
+
+    with pytest.raises(EtherscanError, match="result was not a list"):
+        await client.get_token_transactions("0xcontract", "0xaddress", 0)
+    assert mock_aiohttp_session.get.call_count == 2
+
+
 async def test_get_token_transactions_rate_limit_eventually_fails(
     etherscan_client_with_mocked_session, mock_aiohttp_session
 ):

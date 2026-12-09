@@ -24,7 +24,11 @@ from tenacity import (
 # Local
 from usdt_monitor_bot.config import BotConfig
 from usdt_monitor_bot.constants import FAR_FUTURE_BLOCK, MAX_VALID_BLOCK_NUMBER
-from usdt_monitor_bot.token_transfer import TokenTransferBatch, parse_token_transfer_batch
+from usdt_monitor_bot.token_transfer import (
+    TokenTransferBatch,
+    parse_token_transfer_batch,
+    result_list,
+)
 
 # Backwards-compatible alias. The canonical constant lives in
 # usdt_monitor_bot.constants; kept here so existing imports (and tests)
@@ -462,7 +466,10 @@ class EtherscanClient:
                     # For other API-level errors (e.g., "Invalid API Key"), raise a generic EtherscanError.
                     raise EtherscanError(error_details)
 
-                return data.get("result", [])
+                rows = result_list(data)
+                if rows is None:
+                    raise EtherscanError("Token transfer result was not a list")
+                return rows
 
         # The @retry decorator will handle ClientError and TimeoutError.
         # We only need to catch other exceptions like JSON decoding errors.

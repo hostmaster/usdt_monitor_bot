@@ -7,6 +7,7 @@ from usdt_monitor_bot.constants import MAX_VALID_BLOCK_NUMBER
 from usdt_monitor_bot.token_transfer import (
     parse_token_transfer,
     parse_token_transfer_batch,
+    result_list,
 )
 from usdt_monitor_bot.transaction_parser import convert_to_transaction_metadata
 
@@ -46,6 +47,15 @@ def test_parse_naive_iso_timestamp_is_utc():
     assert parsed.timestamp == 1678881600
 
 
+def test_result_list_accepts_only_a_list():
+    assert result_list({"result": []}) == []
+    assert result_list({"result": [{"hash": "0x1"}]}) == [{"hash": "0x1"}]
+    assert result_list({"status": "1"}) is None
+    assert result_list({"result": None}) is None
+    assert result_list({"result": {"data": []}}) is None
+    assert result_list(["not-a-dict"]) is None
+
+
 def test_batch_non_list_payload_is_one_drop(caplog):
     with caplog.at_level(logging.WARNING):
         batch = parse_token_transfer_batch("not-a-list", "USDT")
@@ -64,6 +74,28 @@ def test_parse_accepts_int_block_and_iso_timestamp():
     assert parsed.timestamp > 1_600_000_000
 
 
+def test_moralis_missing_value_or_timestamp_is_dropped():
+    base = {
+        "transaction_hash": "0xtxhash1",
+        "block_number": "19000000",
+        "block_timestamp": "2023-03-15T12:00:00.000Z",
+        "from_address": "0xsender",
+        "to_address": "0xrecipient",
+        "value": "1000000",
+    }
+    missing_value = dict(base)
+    del missing_value["value"]
+    missing_timestamp = dict(base)
+    del missing_timestamp["block_timestamp"]
+    assert parse_token_transfer(missing_value, "USDT") is None
+    assert parse_token_transfer(missing_timestamp, "USDT") is None
+
+    batch = parse_token_transfer_batch([missing_value, missing_timestamp], "USDT")
+    assert batch.transfers == []
+    assert batch.dropped_count == 2
+    assert batch.max_block_seen == 19000000
+
+
 def test_parse_moralis_shape_keeps_raw_value():
     raw = {
         "transaction_hash": "0xtxhash1",
@@ -80,6 +112,10 @@ def test_parse_moralis_shape_keeps_raw_value():
     assert parsed.from_address == "0xsender"
     assert parsed.value_raw == "1000000"
     assert parsed.block_number == 19000000
+    raw["value"] = "0"
+    zero = parse_token_transfer(raw, "USDT")
+    assert zero is not None
+    assert zero.value_raw == "0"
 
 
 def test_parse_drops_missing_hash_invalid_timestamp_and_value():

@@ -13,7 +13,11 @@ from usdt_monitor_bot.blockchain_provider import (
 )
 from usdt_monitor_bot.config import BotConfig
 from usdt_monitor_bot.constants import MAX_VALID_BLOCK_NUMBER
-from usdt_monitor_bot.token_transfer import TokenTransferBatch, parse_token_transfer_batch
+from usdt_monitor_bot.token_transfer import (
+    TokenTransferBatch,
+    parse_token_transfer_batch,
+    result_list,
+)
 
 _MORALIS_BASE_URL = "https://deep-index.moralis.io/api/v2.2"
 
@@ -102,7 +106,10 @@ class MoralisClient:
                         f"API request failed with status {response.status}"
                     )
                 data = await response.json(content_type=None)
-                return parse_token_transfer_batch(data.get("result", []), token_symbol)
+                rows = result_list(data)
+                if rows is None:
+                    raise MoralisError("Token transfer result was not a list")
+                return parse_token_transfer_batch(rows, token_symbol)
         except ValueError as e:
             raise MoralisError(f"Invalid JSON response: {e}") from e
 

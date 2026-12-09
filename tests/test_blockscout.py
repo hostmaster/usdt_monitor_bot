@@ -60,6 +60,17 @@ async def test_get_token_transactions_empty(mock_config):
     client._rate_limiter.on_success.assert_awaited_once()
 
 
+async def test_get_token_transactions_missing_result_raises(mock_config):
+    mock_session = make_json_session_mock({"status": "1", "message": "OK"})
+    client = BlockscoutClient(mock_config)
+    client._session = mock_session
+    client._rate_limiter.on_success = AsyncMock()
+
+    with pytest.raises(BlockscoutError, match="result was not a list"):
+        await client.get_token_transactions(CONTRACT, ADDRESS)
+    client._rate_limiter.on_success.assert_not_awaited()
+
+
 async def test_get_token_transactions_api_error(mock_config):
     mock_session = make_json_session_mock({"status": "0", "message": "Invalid address"})
     client = BlockscoutClient(mock_config)
