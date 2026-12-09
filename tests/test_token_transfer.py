@@ -118,7 +118,7 @@ def test_batch_records_block_of_rejected_row(caplog):
     assert [tx.tx_hash for tx in batch.transfers] == ["0xgood"]
     assert batch.max_block_seen == 250
     assert batch.dropped_count == 1
-    assert "All " not in caplog.text
+    assert "Dropped 1/2 token transfer rows for USDT" in caplog.text
 
 
 def test_batch_warns_when_every_row_is_dropped(caplog):

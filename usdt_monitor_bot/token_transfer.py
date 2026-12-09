@@ -223,6 +223,12 @@ def parse_token_transfer_batch(rows: list, token_symbol: str) -> TokenTransferBa
         logging.warning(
             f"All {dropped_count} token transfer rows dropped for {label}"
         )
+    elif dropped_count and transfers:
+        kept = len(transfers)
+        logging.warning(
+            f"Dropped {dropped_count}/{dropped_count + kept} "
+            f"token transfer rows for {label}"
+        )
     return TokenTransferBatch(
         transfers=transfers,
         max_block_seen=max_block_seen,

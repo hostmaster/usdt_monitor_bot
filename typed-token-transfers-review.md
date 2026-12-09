@@ -1,8 +1,50 @@
 # Code Review: `typed-token-transfers` vs `main`
 
-Date: 2026-12-09 (third pass, resolved)
-Scope: `git diff main...typed-token-transfers`, full source inspection of touched modules, plus the Python-pin commits the branch carries (`Dockerfile`, `docker-compose.yml`, `Taskfile.yml`, workflows).
-Verification at review time: full `pytest` suite green (the two initial errors were the review environment missing `pytest-mock`, not the branch), `ruff check usdt_monitor_bot/ tests/` clean. The timestamp P2 was reproduced, then fixed. Follow-up parser and checker tests passed.
+Date: 2026-12-09 (fourth pass, resolved)
+Scope: `git diff main...typed-token-transfers`, full source inspection of touched modules (`token_transfer.py`, `checker.py`, `blockchain_provider.py`, `blockscout.py`, `moralis.py`, `etherscan.py`, `notifier.py`, `transaction_parser.py`, `block_tracker.py`) plus the Python-pin commits (`Dockerfile`, `docker-compose.yml`, `Taskfile.yml`, workflows).
+Verification at review time: `ruff check usdt_monitor_bot/ tests/` clean, `pytest` 393 passed. No P0/P1 issues. The partial-drop warning is covered by `test_batch_records_block_of_rejected_row`.
+
+## Summary
+
+The fourth-pass P2 is fixed. A partial parse drop still advances the checkpoint, and it now warns with kept and dropped counts. The Python pin defaults stay so a bare image build works. A total parse failure still opens the provider-wide breaker. `BlockTracker` keeps the name `raw_transactions` until the next edit of that function. Confirmed against `main`: the notifier value flow is unchanged (base units in, divided by registry decimals in `format_token_amount`), so there is no amount-scaling regression.
+
+## Findings
+
+### P2 — Partial parse drops were permanently skipped with no signal — fixed
+
+**Files:** `usdt_monitor_bot/token_transfer.py`, `usdt_monitor_bot/checker.py`
+
+A partial drop stays `all_tokens_ok` and `max_block_seen` includes the dropped rows' blocks, so the checkpoint moves past them. Those transfers are not stored, notified, or retried. The per-row debug line was the only signal. A total failure already warns and fails over.
+
+`parse_token_transfer_batch` now warns `Dropped {n}/{total} token transfer rows for {label}` when some rows parse and some do not. The cursor policy is unchanged. The count is not added to the `Cycle done` summary. `test_batch_records_block_of_rejected_row` expects `Dropped 1/2 token transfer rows for USDT`.
+
+### P3 — Python patch pin lives in three places — left
+
+**Files:** `Dockerfile`, `docker-compose.yml`, `.python-version`
+
+The `3.14.10` defaults stay. Removing them makes `docker build` and `docker compose build` name `python:-alpine3.24` when `PYTHON_VERSION` is unset, which is the failure the third pass fixed. Taskfile and CI still read `.python-version`. A later pin bump has to update the two defaults as well.
+
+### P3 — Total parse failure trips the provider-wide circuit breaker — accepted
+
+**File:** `usdt_monitor_bot/blockchain_provider.py`
+
+`ProviderParseError` is recorded on the per-provider breaker, shared across methods. Three parse failures open that provider for 300 seconds, including latest-block and contract-creation calls. On this bot a token-payload shape break is provider-wide, and shifting the other calls to the fallback is the intended degradation. No separate parse-failure counter.
+
+### P3 — `BlockTracker` still names the parsed sequence `raw_transactions` — left
+
+**File:** `usdt_monitor_bot/block_tracker.py`
+
+The parameter is only tested for emptiness. Rename it the next time that function is edited.
+
+## Still deferred (fourth pass)
+
+- `@runtime_checkable` does not check the new `get_token_transactions` signature. No out-of-tree implementor.
+- `float(tx.value_raw)` in the notifier is display-only and pre-existing; `main` had the same `float(...)` on base units. Precision loss only affects the 2-dp display of very large base-unit values.
+- This file lives at the repo root and is committed on the branch. It will land on `main` as-is; drop it before merging (`git rm typed-token-transfers-review.md`) unless review records stay in the tree.
+
+---
+
+# Third pass (2026-12-09, earlier commit) — resolved
 
 ## Summary
 
