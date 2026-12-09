@@ -16,6 +16,12 @@ class ProviderError(Exception):
     pass
 
 
+class ProviderParseError(ProviderError):
+    """The provider returned rows, and none of them parsed as a transfer."""
+
+    pass
+
+
 @runtime_checkable
 class BlockchainProvider(Protocol):
     """Protocol satisfied by EtherscanClient and all fallback clients."""
@@ -159,6 +165,16 @@ class WithFallback:
                 )
             try:
                 result = await getattr(provider, method_name)(*args, **kwargs)
+                # HTTP success with nothing parsed is still a provider failure.
+                # Record it as one so the next provider in the chain is tried.
+                if (
+                    isinstance(result, TokenTransferBatch)
+                    and result.dropped_count
+                    and not result.transfers
+                ):
+                    raise ProviderParseError(
+                        f"All {result.dropped_count} token transfer rows dropped"
+                    )
                 breaker.record_success()
                 return result
             except (TimeoutError, EtherscanError, ProviderError, aiohttp.ClientError) as e:

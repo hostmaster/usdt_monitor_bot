@@ -54,8 +54,10 @@ async def test_get_token_transactions_empty(mock_config):
     client = BlockscoutClient(mock_config)
     client._session = mock_session
 
+    client._rate_limiter.on_success = AsyncMock()
     result = await client.get_token_transactions(CONTRACT, ADDRESS)
     assert result.transfers == []
+    client._rate_limiter.on_success.assert_awaited_once()
 
 
 async def test_get_token_transactions_api_error(mock_config):
@@ -72,8 +74,10 @@ async def test_get_token_transactions_http_429(mock_config):
     client = BlockscoutClient(mock_config)
     client._session = mock_session
 
+    client._rate_limiter.on_success = AsyncMock()
     with pytest.raises(BlockscoutError, match="Rate limit"):
         await client.get_token_transactions(CONTRACT, ADDRESS)
+    client._rate_limiter.on_success.assert_not_awaited()
 
 
 async def test_get_token_transactions_http_500(mock_config):

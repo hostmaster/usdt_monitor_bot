@@ -8,7 +8,7 @@ queried, not a field from the payload.
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
 from usdt_monitor_bot.constants import MAX_VALID_BLOCK_NUMBER
@@ -88,6 +88,8 @@ def _as_unix_timestamp(value: object) -> int | None:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (ValueError, TypeError):
         return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
     return int(dt.timestamp())
 
 
@@ -179,8 +181,14 @@ def parse_token_transfer_batch(rows: list, token_symbol: str) -> TokenTransferBa
     """Parse a page of provider rows, dropping unusable ones.
 
     A row with a valid block number still contributes to ``max_block_seen``
-    when the rest of the row is rejected.
+    when the rest of the row is rejected. A non-list payload is one dropped
+    row and no transfers, so the fallback chain treats it as a provider failure.
     """
+    label = token_symbol or "unknown"
+    if not isinstance(rows, list):
+        logging.warning(f"Token transfer payload for {label} was not a list")
+        return TokenTransferBatch(transfers=[], max_block_seen=0, dropped_count=1)
+
     transfers: list[TokenTransfer] = []
     max_block_seen = 0
     dropped_count = 0
@@ -198,7 +206,6 @@ def parse_token_transfer_batch(rows: list, token_symbol: str) -> TokenTransferBa
             continue
         transfers.append(parsed)
     if rows and not transfers:
-        label = token_symbol or "unknown"
         logging.warning(
             f"All {dropped_count} token transfer rows dropped for {label}"
         )

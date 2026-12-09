@@ -1,14 +1,68 @@
 # Code Review: `typed-token-transfers` vs `main`
 
-Date: 2026-12-09
+Date: 2026-12-09 (second pass, resolved)
 Scope: `git diff main...typed-token-transfers`, full source inspection of touched modules.
-Verification at review time: `pytest` (384 passed), `ruff check usdt_monitor_bot/ tests/` (clean).
+Verification at review time: `pytest` (388 passed), `ruff check usdt_monitor_bot/ tests/` (clean). Follow-up tests for this resolution passed (`ruff` clean).
+
+## Summary
+
+No P0/P1 issues. The second-pass P2 and the five P3s below are fixed. Stall-with-warning was not the intended mode: a total parse failure is a provider failure, and the fallback chain runs. The checker's checkpoint guard stays as the backstop when every provider fails. The protocol caveat and the Dockerfile `ARG` default stay deferred.
+
+## Findings
+
+### P2 — Total parse failure never reached the fallback chain — fixed
+
+**Files:** `usdt_monitor_bot/blockchain_provider.py`, `usdt_monitor_bot/checker.py`
+
+A non-empty payload that parses to zero transfers used to return normally, so `WithFallback` recorded success and never tried Blockscout or Moralis. The checker then held the checkpoint, and that token stayed dark.
+
+`_call_with_fallback` now raises `ProviderParseError` when a `TokenTransferBatch` has `dropped_count > 0` and no transfers, records a breaker failure, and tries the next provider. If every provider fails, the exception reaches the checker and the checkpoint stays. The checker's `dropped_count` branch remains for a batch that arrives without that exception. `parse_token_transfer_batch` still returns the batch and warns. Blockscout is Etherscan-shaped, so a shared field rename still fails there. Moralis can recover when it is configured.
+
+Tests: `test_total_parse_failure_uses_fallback`, `test_total_parse_failure_on_every_provider_raises`. The parser warning test and the two checker backstop tests are unchanged.
+
+### P3 — Empty-transaction branch used a block it cannot see — fixed
+
+**File:** `usdt_monitor_bot/checker.py`
+
+The empty path now caps `start_block` and does not read `observed_max_block`. That value is only merged when the batch produced transfers, including a partial drop. `test_empty_transfer_list_stays_at_start_block` pins it.
+
+### P3 — `token_symbol` forwarding was untested — fixed
+
+**File:** `tests/test_with_fallback.py`
+
+`test_primary_success_no_fallback_called` now passes `token_symbol="USDT"` and asserts `assert_awaited_once_with(CONTRACT, ADDRESS, 0, token_symbol="USDT")`. Routing tests that only check which provider ran still use a list payload. The failover tests use a real `TokenTransferBatch`.
+
+### P3 — Idle Blockscout responses skipped `on_success()` — fixed
+
+**File:** `usdt_monitor_bot/blockscout.py`
+
+"No transactions found" now awaits `on_success()` before returning, so an idle address can recover the adaptive delay. 429 and other errors still do not. Covered by `test_get_token_transactions_empty` and `test_get_token_transactions_http_429`.
+
+### P3 — Naive ISO timestamps used the host timezone — fixed
+
+**File:** `usdt_monitor_bot/token_transfer.py`
+
+A timestamp with no offset is treated as UTC before `timestamp()`. `Z` and Unix strings are unchanged. `test_parse_naive_iso_timestamp_is_utc`.
+
+### P3 — A non-list payload looked like dropped rows — fixed
+
+**File:** `usdt_monitor_bot/token_transfer.py`
+
+`parse_token_transfer_batch` rejects a non-list with `Token transfer payload for SYMBOL was not a list` and returns `dropped_count=1` and no transfers, so the fallback loop treats it as `ProviderParseError`. `test_batch_non_list_payload_is_one_drop`.
+
+## Still deferred
+
+- `@runtime_checkable` does not check the new `get_token_transactions` signature. No out-of-tree implementor.
+- `Dockerfile` `ARG PYTHON_VERSION` has no default. That belongs to the Python-pin commits, not this change.
+- `float(tx.value_raw)` in the notifier is display-only and now receives a parser-validated decimal string.
+
+---
+
+# First pass (2026-12-09, earlier commit) — resolved
 
 ## Summary
 
 No P0/P1 issues. Two P2 findings were accepted and fixed, along with the P3s that belong to this change. The protocol-changelog note and the Dockerfile `ARG` default were left out: the first has no out-of-tree caller, and the second belongs to the Python-pin commits this branch was cut from.
-
----
 
 ## Findings
 
@@ -60,8 +114,6 @@ The return type is non-optional on purpose. The docstring now names `InvalidOper
 **File:** `Dockerfile`, `docker-compose.yml`
 
 `FROM python:${PYTHON_VERSION}-alpine3.24` becomes `python:-alpine3.24` when the build-arg is missing. That came in with the Python-pin commits this branch was cut from, not with the transfer typing. Fix it there (`ARG PYTHON_VERSION=3.14.10`), not in the transfer commit.
-
----
 
 ## What looks good
 

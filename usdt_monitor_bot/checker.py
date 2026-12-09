@@ -577,8 +577,9 @@ class TransactionChecker:
         Args:
             address_lower: The monitored address (lowercase)
             all_transactions: Parsed transfers fetched for this address
-            observed_max_block: Highest in-range block in the raw provider
-                payloads, including rows dropped during parsing.
+            observed_max_block: Highest in-range block among batches that
+                produced at least one transfer. A partial drop's rejected
+                rows are included. A total parse failure is not.
             start_block: The starting block number
 
         Returns:
@@ -587,12 +588,12 @@ class TransactionChecker:
             max_block_in_processed_batch ensures we never persist a lower block and re-notify.
         """
         if not all_transactions:
-            # No parsed transfers. Still advance to a block the provider saw on a
-            # row it had to drop, so a malformed tip does not pin the cursor.
-            # Cap to latest_block when available so we do not get ahead of the chain.
-            final_block = max(start_block, observed_max_block)
+            # No transfers. Dropped rows never reach this branch with a block:
+            # a total parse failure is excluded before the merge, and a partial
+            # drop arrives with the transfers that parsed. Cap start_block so
+            # we do not get ahead of the chain.
             final_block = self._block_tracker.cap_block_to_latest(
-                final_block,
+                start_block,
                 latest_block,
                 address_lower,
                 context="no transactions found",

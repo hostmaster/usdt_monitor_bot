@@ -37,6 +37,23 @@ def test_parse_uses_caller_symbol_not_payload():
     assert parsed.timestamp == NOW
 
 
+def test_parse_naive_iso_timestamp_is_utc():
+    parsed = parse_token_transfer(
+        _etherscan_row(timeStamp="2023-03-15T12:00:00"),
+        "USDT",
+    )
+    assert parsed is not None
+    assert parsed.timestamp == 1678881600
+
+
+def test_batch_non_list_payload_is_one_drop(caplog):
+    with caplog.at_level(logging.WARNING):
+        batch = parse_token_transfer_batch("not-a-list", "USDT")
+    assert batch.transfers == []
+    assert batch.dropped_count == 1
+    assert "was not a list" in caplog.text
+
+
 def test_parse_accepts_int_block_and_iso_timestamp():
     parsed = parse_token_transfer(
         _etherscan_row(blockNumber=19000000, timeStamp="2023-03-15T12:00:00Z"),

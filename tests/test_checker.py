@@ -392,10 +392,10 @@ async def test_invalid_timestamp_is_skipped(
     )
 
 
-async def test_all_rows_dropped_still_advances_to_observed_block(
+async def test_empty_transfer_list_stays_at_start_block(
     checker: TransactionChecker,
 ):
-    """A payload of only unparsable rows still moves the cursor to their block."""
+    """An empty transfer list does not use a block from rows that were not merged."""
     result = await checker._process_address_transactions(
         ADDR1.lower(),
         [],
@@ -403,7 +403,7 @@ async def test_all_rows_dropped_still_advances_to_observed_block(
         latest_block=BLOCK_ADDR1_START + 100,
         observed_max_block=BLOCK_ADDR1_START + 5,
     )
-    assert result.new_last_block == BLOCK_ADDR1_START + 5
+    assert result.new_last_block == BLOCK_ADDR1_START
 
 
 # --- Unit Tests for Internal Methods ---

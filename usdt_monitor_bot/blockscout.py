@@ -108,6 +108,7 @@ class BlockscoutClient:
                 if data.get("status") != "1":
                     message = data.get("message", "Unknown error")
                     if "No transactions found" in message:
+                        await self._rate_limiter.on_success()
                         return TokenTransferBatch(transfers=[], max_block_seen=0)
                     raise BlockscoutError(f"API error: {message}")
                 await self._rate_limiter.on_success()
