@@ -11,8 +11,8 @@ from usdt_monitor_bot.etherscan import (
     EtherscanRateLimitError,
 )
 from usdt_monitor_bot.spam_detector import SpamDetector
+from usdt_monitor_bot.token_transfer import TokenTransfer, TokenTransferBatch
 from usdt_monitor_bot.transaction_parser import (
-    convert_to_transaction_metadata,
     filter_transactions,
     parse_timestamp,
 )
@@ -36,19 +36,30 @@ def create_mock_tx(
     contract_address: str,
     timestamp: int = NOW_TS,
     tx_hash: str | None = None,
-) -> dict:
-    """Creates a mock transaction dictionary."""
+) -> TokenTransfer:
+    """Creates a parsed token transfer for the contract's registry symbol."""
     if tx_hash is None:
         tx_hash = f"0x{block_number:08x}"
-    return {
-        "blockNumber": str(block_number),
-        "timeStamp": str(timestamp),
-        "hash": tx_hash,
-        "from": from_addr,
-        "to": to_addr,
-        "value": "1000000",
-        "contractAddress": contract_address,
-    }
+    symbol = "USDT" if contract_address == USDT_CONTRACT else "USDC"
+    return TokenTransfer(
+        tx_hash=tx_hash,
+        from_address=from_addr,
+        to_address=to_addr,
+        value_raw="1000000",
+        block_number=block_number,
+        timestamp=timestamp,
+        token_symbol=symbol,
+    )
+
+
+def batch(
+    rows: list[TokenTransfer], max_block: int | None = None
+) -> TokenTransferBatch:
+    """Wrap transfers the way get_token_transactions now returns them."""
+    seen = max((tx.block_number for tx in rows), default=0)
+    if max_block is not None:
+        seen = max_block
+    return TokenTransferBatch(transfers=list(rows), max_block_seen=seen)
 
 
 # --- Fixtures ---
@@ -115,7 +126,7 @@ async def test_check_address_no_new_tx(
     """Test checking an address with no new transactions."""
     mock_db_manager.get_distinct_addresses.return_value = [ADDR1]
     mock_db_manager.get_last_checked_block.return_value = BLOCK_ADDR1_START
-    mock_etherscan_client.get_token_transactions.return_value = []
+    mock_etherscan_client.get_token_transactions.return_value = batch([])
     # When no transactions found, we try to get latest block to advance progress
     mock_etherscan_client.get_latest_block_number.return_value = BLOCK_ADDR1_START + 100
 
@@ -182,7 +193,10 @@ async def test_check_single_address_with_tx(
     mock_db_manager.get_last_checked_block.return_value = BLOCK_ADDR1_START
     mock_db_manager.get_users_for_address.return_value = [USER1]
     # Assume all test transactions are for USDT
-    mock_etherscan_client.get_token_transactions.side_effect = [transactions, []]
+    mock_etherscan_client.get_token_transactions.side_effect = [
+        batch(transactions),
+        batch([]),
+    ]
     # Mock latest block to be >= final_block to avoid reset logic
     mock_etherscan_client.get_latest_block_number.return_value = final_block + 100
 
@@ -218,10 +232,10 @@ async def test_check_multiple_addresses(
     ]
     mock_db_manager.get_users_for_address.side_effect = [[USER1], [USER2]]
     mock_etherscan_client.get_token_transactions.side_effect = [
-        [tx1],
-        [],  # ADDR1: USDT tx, no USDC tx
-        [],
-        [tx2],  # ADDR2: no USDT tx, USDC tx
+        batch([tx1]),
+        batch([]),  # ADDR1: USDT tx, no USDC tx
+        batch([]),
+        batch([tx2]),  # ADDR2: no USDT tx, USDC tx
     ]
     # Mock latest block to be >= highest block to avoid reset logic
     mock_etherscan_client.get_latest_block_number.return_value = BLOCK_ADDR1_START + 100
@@ -238,10 +252,10 @@ async def test_check_multiple_addresses(
 
     assert mock_db_manager.update_last_checked_block.await_count == 2
     mock_db_manager.update_last_checked_block.assert_any_await(
-        ADDR1.lower(), int(tx1["blockNumber"])
+        ADDR1.lower(), tx1.block_number
     )
     mock_db_manager.update_last_checked_block.assert_any_await(
-        ADDR2.lower(), int(tx2["blockNumber"])
+        ADDR2.lower(), tx2.block_number
     )
 
 
@@ -283,7 +297,10 @@ async def test_transaction_age_filtering(
     mock_db_manager.get_distinct_addresses.return_value = [ADDR1]
     mock_db_manager.get_last_checked_block.return_value = BLOCK_ADDR1_START
     mock_db_manager.get_users_for_address.return_value = [USER1]
-    mock_etherscan_client.get_token_transactions.side_effect = [[recent_tx, old_tx], []]
+    mock_etherscan_client.get_token_transactions.side_effect = [
+        batch([recent_tx, old_tx]),
+        batch([]),
+    ]
     # Mock latest block to be >= highest block to avoid reset logic
     mock_etherscan_client.get_latest_block_number.return_value = BLOCK_ADDR1_START + 100
 
@@ -318,7 +335,10 @@ async def test_transaction_count_limiting(
     mock_db_manager.get_distinct_addresses.return_value = [ADDR1]
     mock_db_manager.get_last_checked_block.return_value = BLOCK_ADDR1_START
     mock_db_manager.get_users_for_address.return_value = [USER1]
-    mock_etherscan_client.get_token_transactions.side_effect = [transactions, []]
+    mock_etherscan_client.get_token_transactions.side_effect = [
+        batch(transactions),
+        batch([]),
+    ]
     # Mock latest block to be >= highest block to avoid reset logic
     latest_block = BLOCK_ADDR1_START + tx_count
     mock_etherscan_client.get_latest_block_number.return_value = latest_block + 100
@@ -346,13 +366,17 @@ async def test_invalid_timestamp_is_skipped(
     """Test that a transaction with an invalid timestamp is skipped."""
     checker._spam_detection_enabled = False
     valid_tx = create_mock_tx(BLOCK_ADDR1_START + 1, "0xsender", ADDR1, USDT_CONTRACT)
-    invalid_tx = create_mock_tx(BLOCK_ADDR1_START + 2, "0xsender", ADDR1, USDT_CONTRACT)
-    invalid_tx["timeStamp"] = "not-a-timestamp"
+    # The provider drops a malformed row but reports its block so the cursor
+    # still moves past it.
+    malformed_block = BLOCK_ADDR1_START + 2
 
     mock_db_manager.get_distinct_addresses.return_value = [ADDR1]
     mock_db_manager.get_last_checked_block.return_value = BLOCK_ADDR1_START
     mock_db_manager.get_users_for_address.return_value = [USER1]
-    mock_etherscan_client.get_token_transactions.side_effect = [[valid_tx, invalid_tx], []]
+    mock_etherscan_client.get_token_transactions.side_effect = [
+        batch([valid_tx], max_block=malformed_block),
+        batch([]),
+    ]
     # Mock latest block to be >= highest block to avoid reset logic
     mock_etherscan_client.get_latest_block_number.return_value = BLOCK_ADDR1_START + 100
 
@@ -368,6 +392,20 @@ async def test_invalid_timestamp_is_skipped(
     )
 
 
+async def test_all_rows_dropped_still_advances_to_observed_block(
+    checker: TransactionChecker,
+):
+    """A payload of only unparsable rows still moves the cursor to their block."""
+    result = await checker._process_address_transactions(
+        ADDR1.lower(),
+        [],
+        BLOCK_ADDR1_START,
+        latest_block=BLOCK_ADDR1_START + 100,
+        observed_max_block=BLOCK_ADDR1_START + 5,
+    )
+    assert result.new_last_block == BLOCK_ADDR1_START + 5
+
+
 # --- Unit Tests for Internal Methods ---
 
 
@@ -377,13 +415,18 @@ async def test_fetch_transactions_success(
     """Test `_fetch_transactions_for_address` success case."""
     tx_usdt = create_mock_tx(1, "s", "r", USDT_CONTRACT)
     tx_usdc = create_mock_tx(2, "s", "r", USDC_CONTRACT)
-    mock_etherscan_client.get_token_transactions.side_effect = [[tx_usdt], [tx_usdc]]
+    mock_etherscan_client.get_token_transactions.side_effect = [
+        batch([tx_usdt]),
+        batch([tx_usdc]),
+    ]
 
-    result, all_ok = await checker._fetch_transactions_for_address(ADDR1.lower(), 0)
+    result, all_ok, _max_block = await checker._fetch_transactions_for_address(
+        ADDR1.lower(), 0
+    )
 
     assert len(result) == 2
-    assert result[0]["token_symbol"] == "USDT"
-    assert result[1]["token_symbol"] == "USDC"
+    assert result[0].token_symbol == "USDT"
+    assert result[1].token_symbol == "USDC"
     assert all_ok is True
     assert mock_etherscan_client.get_token_transactions.await_count == 2
 
@@ -399,13 +442,15 @@ async def test_fetch_transactions_partial_failure(
     tx_usdc = create_mock_tx(2, "s", "r", USDC_CONTRACT)
     mock_etherscan_client.get_token_transactions.side_effect = [
         EtherscanRateLimitError("Rate limit on USDT"),
-        [tx_usdc],
+        batch([tx_usdc]),
     ]
 
-    result, all_ok = await checker._fetch_transactions_for_address(ADDR1.lower(), 0)
+    result, all_ok, _max_block = await checker._fetch_transactions_for_address(
+        ADDR1.lower(), 0
+    )
 
     assert len(result) == 1
-    assert result[0]["token_symbol"] == "USDC"
+    assert result[0].token_symbol == "USDC"
     assert all_ok is False
 
 
@@ -431,7 +476,7 @@ async def test_partial_token_failure_does_not_advance_block(
     # USDT fetch raises (simulating transient API failure); USDC fetch succeeds.
     mock_etherscan_client.get_token_transactions.side_effect = [
         EtherscanRateLimitError("USDT blew up"),
-        [tx_usdc],
+        batch([tx_usdc]),
     ]
     mock_etherscan_client.get_latest_block_number.return_value = BLOCK_ADDR1_START + 100
 
@@ -456,7 +501,7 @@ async def test_latest_block_fetched_once_per_cycle(
     checker._spam_detection_enabled = False
     mock_db_manager.get_distinct_addresses.return_value = [ADDR1, ADDR2]
     mock_db_manager.get_last_checked_block.return_value = BLOCK_ADDR1_START
-    mock_etherscan_client.get_token_transactions.return_value = []
+    mock_etherscan_client.get_token_transactions.return_value = batch([])
     mock_etherscan_client.get_latest_block_number.return_value = BLOCK_ADDR1_START + 100
 
     await checker.check_all_addresses()
@@ -634,7 +679,7 @@ async def test_spam_detection_disabled(
     mock_db_manager.get_distinct_addresses.return_value = [ADDR1]
     mock_db_manager.get_last_checked_block.return_value = BLOCK_ADDR1_START
     mock_db_manager.get_users_for_address.return_value = [USER1]
-    mock_etherscan_client.get_token_transactions.side_effect = [[tx], []]
+    mock_etherscan_client.get_token_transactions.side_effect = [batch([tx]), batch([])]
     mock_etherscan_client.get_latest_block_number.return_value = BLOCK_ADDR1_START + 100
 
     await checker.check_all_addresses()
@@ -693,67 +738,6 @@ async def test_handle_etherscan_error_unexpected(checker: TransactionChecker, ca
     assert "Fetch error" in caplog.text
 
 
-# --- Tests for Transaction Metadata Conversion ---
-
-
-async def test_convert_to_transaction_metadata_missing_fields(
-    checker: TransactionChecker, caplog
-):
-    """Test that transactions with missing required fields return None."""
-    with caplog.at_level(logging.WARNING):
-        # Missing hash
-        tx_no_hash = {"from": "0xsender", "to": "0xrecipient", "value": "1000000"}
-        result = convert_to_transaction_metadata(tx_no_hash, 6)
-        assert result is None
-
-        # Missing from address
-        tx_no_from = {"hash": "0x123", "to": "0xrecipient", "value": "1000000"}
-        result = convert_to_transaction_metadata(tx_no_from, 6)
-        assert result is None
-
-        # Missing to address
-        tx_no_to = {"hash": "0x123", "from": "0xsender", "value": "1000000"}
-        result = convert_to_transaction_metadata(tx_no_to, 6)
-        assert result is None
-
-
-async def test_convert_to_transaction_metadata_invalid_timestamp(
-    checker: TransactionChecker, caplog
-):
-    """Test that transactions with invalid timestamps return None."""
-    with caplog.at_level(logging.DEBUG):
-        tx = {
-            "hash": "0x123",
-            "from": "0xsender",
-            "to": "0xrecipient",
-            "value": "1000000",
-            "timeStamp": "not-a-timestamp",
-            "blockNumber": "1000",
-        }
-        result = convert_to_transaction_metadata(tx, 6)
-        assert result is None
-        assert "Invalid timestamp" in caplog.text
-
-
-async def test_convert_to_transaction_metadata_invalid_value(
-    checker: TransactionChecker, caplog
-):
-    """Test that transactions with invalid values return None."""
-    with caplog.at_level(logging.DEBUG):
-        tx = {
-            "hash": "0x123",
-            "from": "0xsender",
-            "to": "0xrecipient",
-            "value": "not-a-number",
-            "timeStamp": str(NOW_TS),
-            "blockNumber": "1000",
-        }
-        result = convert_to_transaction_metadata(tx, 6)
-        assert result is None
-        # The error is caught by the outer exception handler
-        assert "Invalid value" in caplog.text or "Metadata conversion error" in caplog.text
-
-
 # --- Tests for Timestamp Parsing ---
 
 
@@ -797,9 +781,9 @@ async def test_filter_transactions_sorts_by_block_chronologically():
 
     assert len(result) == 3
     # Should be sorted chronologically (oldest first for processing)
-    assert int(result[0]["blockNumber"]) == 1001
-    assert int(result[1]["blockNumber"]) == 1002
-    assert int(result[2]["blockNumber"]) == 1003
+    assert result[0].block_number == 1001
+    assert result[1].block_number == 1002
+    assert result[2].block_number == 1003
 
 
 async def test_filter_transactions_excludes_at_or_below_start_block():
@@ -813,7 +797,7 @@ async def test_filter_transactions_excludes_at_or_below_start_block():
     result = filter_transactions(transactions, 1000, 7, 10)
 
     assert len(result) == 1
-    assert int(result[0]["blockNumber"]) == 1001
+    assert result[0].block_number == 1001
 
 
 # --- Tests for No Users Tracking Address ---
@@ -831,7 +815,7 @@ async def test_transactions_found_but_no_users_tracking(
     mock_db_manager.get_distinct_addresses.return_value = [ADDR1]
     mock_db_manager.get_last_checked_block.return_value = BLOCK_ADDR1_START
     mock_db_manager.get_users_for_address.return_value = []  # No users tracking
-    mock_etherscan_client.get_token_transactions.side_effect = [[tx], []]
+    mock_etherscan_client.get_token_transactions.side_effect = [batch([tx]), batch([])]
     mock_etherscan_client.get_latest_block_number.return_value = BLOCK_ADDR1_START + 100
 
     with caplog.at_level(logging.DEBUG):
@@ -856,15 +840,29 @@ async def test_process_transaction_missing_hash_or_symbol(
     mock_db_manager.get_recent_transactions.return_value = []
 
     with caplog.at_level(logging.WARNING):
-        # Missing hash
-        tx_no_hash = {"token_symbol": "USDT", "from": "s", "to": "r"}
+        tx_no_hash = TokenTransfer(
+            tx_hash="",
+            from_address="s",
+            to_address="r",
+            value_raw="1000000",
+            block_number=1,
+            timestamp=NOW_TS,
+            token_symbol="USDT",
+        )
         result = await checker._process_single_transaction(
             tx_no_hash, [USER1], ADDR1.lower(), []
         )
         assert result == 0
 
-        # Missing token_symbol
-        tx_no_symbol = {"hash": "0x123", "from": "s", "to": "r"}
+        tx_no_symbol = TokenTransfer(
+            tx_hash="0x123",
+            from_address="s",
+            to_address="r",
+            value_raw="1000000",
+            block_number=1,
+            timestamp=NOW_TS,
+            token_symbol="",
+        )
         result = await checker._process_single_transaction(
             tx_no_symbol, [USER1], ADDR1.lower(), []
         )
@@ -888,11 +886,9 @@ async def test_in_batch_dedup_same_tx_hash_one_notification_per_user(
     tx_usdt = create_mock_tx(
         BLOCK_ADDR1_START + 1, "0xsender", ADDR1, USDT_CONTRACT, tx_hash=same_hash
     )
-    tx_usdt["token_symbol"] = "USDT"
     tx_usdc = create_mock_tx(
         BLOCK_ADDR1_START + 1, "0xsender", ADDR1, USDC_CONTRACT, tx_hash=same_hash
     )
-    tx_usdc["token_symbol"] = "USDC"
     batch_same_tx_twice = [tx_usdt, tx_usdc]
 
     await checker._process_address_transactions(
@@ -906,7 +902,7 @@ async def test_in_batch_dedup_same_tx_hash_one_notification_per_user(
     mock_notifier.send_token_notification.assert_awaited_once()
     call_args = mock_notifier.send_token_notification.call_args[0]
     assert call_args[0] == USER1
-    assert call_args[1].get("hash") == same_hash
+    assert call_args[1].tx_hash == same_hash
 
 
 async def test_notification_dedup_skips_duplicate_send(
@@ -923,7 +919,6 @@ async def test_notification_dedup_skips_duplicate_send(
     tx = create_mock_tx(
         BLOCK_ADDR1_START + 1, "0xsender", ADDR1, USDT_CONTRACT, tx_hash="0xunique99"
     )
-    tx["token_symbol"] = "USDT"
 
     result1 = await checker._process_single_transaction(
         tx, [USER1], ADDR1.lower(), []
@@ -952,7 +947,6 @@ async def test_notification_dedup_allows_send_when_new(
     tx = create_mock_tx(
         BLOCK_ADDR1_START + 1, "0xsender", ADDR1, USDT_CONTRACT, tx_hash="0xnew_tx"
     )
-    tx["token_symbol"] = "USDT"
 
     result = await checker._process_single_transaction(
         tx, [USER1], ADDR1.lower(), []
@@ -979,7 +973,6 @@ async def test_notification_dedup_rollback_on_send_failure(
     tx = create_mock_tx(
         BLOCK_ADDR1_START + 1, "0xsender", ADDR1, USDT_CONTRACT, tx_hash="0xfailed_tx"
     )
-    tx["token_symbol"] = "USDT"
 
     result = await checker._process_single_transaction(
         tx, [USER1], ADDR1.lower(), []
@@ -1195,15 +1188,15 @@ async def test_process_unknown_token_returns_zero(
     mock_notifier: AsyncMock,
 ):
     """_process_single_transaction returns 0 immediately for unknown token symbol."""
-    tx = {
-        "hash": "0xunknown_token_tx",
-        "token_symbol": "DAI",  # not registered in mock_config
-        "blockNumber": "1234",
-        "timeStamp": str(NOW_TS),
-        "from": "0xsender",
-        "to": ADDR1,
-        "value": "1000000",
-    }
+    tx = TokenTransfer(
+        tx_hash="0xunknown_token_tx",
+        from_address="0xsender",
+        to_address=ADDR1,
+        value_raw="1000000",
+        block_number=1234,
+        timestamp=NOW_TS,
+        token_symbol="DAI",
+    )
 
     result = await checker._process_single_transaction(
         tx, [USER1], ADDR1.lower(), []
@@ -1253,7 +1246,6 @@ async def test_prefetch_eliminates_per_tx_sender_and_contract_calls(
             USDT_CONTRACT,
             tx_hash=f"0xbatch{i:04d}",
         )
-        tx["token_symbol"] = "USDT"
         batch.append(tx)
 
     await checker._send_notifications_for_batch(
@@ -1298,7 +1290,6 @@ async def test_prefetch_marks_all_senders_known_as_not_new(
     tx = create_mock_tx(
         BLOCK_ADDR1_START + 1, sender, ADDR1, USDT_CONTRACT, tx_hash="0xknown01"
     )
-    tx["token_symbol"] = "USDT"
 
     # Spy on analyze_transaction to inspect the enriched metadata it receives.
     captured = {}
@@ -1337,11 +1328,9 @@ async def test_prefetch_same_sender_twice_second_is_not_new(
     tx1 = create_mock_tx(
         BLOCK_ADDR1_START + 1, sender, ADDR1, USDT_CONTRACT, tx_hash="0xdup01"
     )
-    tx1["token_symbol"] = "USDT"
     tx2 = create_mock_tx(
         BLOCK_ADDR1_START + 2, sender, ADDR1, USDC_CONTRACT, tx_hash="0xdup02"
     )
-    tx2["token_symbol"] = "USDC"
 
     # Spy on analyze_transaction to capture is_new_address per call.
     observed: list[bool] = []
@@ -1380,11 +1369,9 @@ async def test_prefetch_populates_contract_creation_cache(
     tx1 = create_mock_tx(
         BLOCK_ADDR1_START + 1, hit_sender, ADDR1, USDT_CONTRACT, tx_hash="0xcache01"
     )
-    tx1["token_symbol"] = "USDT"
     tx2 = create_mock_tx(
         BLOCK_ADDR1_START + 2, miss_sender, ADDR1, USDT_CONTRACT, tx_hash="0xcache02"
     )
-    tx2["token_symbol"] = "USDT"
 
     await checker._send_notifications_for_batch(
         [USER1], [tx1, tx2], ADDR1.lower()
@@ -1419,7 +1406,6 @@ async def test_prefetch_skips_already_cached_senders(
             BLOCK_ADDR1_START + 1 + i, s, ADDR1, USDT_CONTRACT,
             tx_hash=f"0xseeded{i}",
         )
-        tx["token_symbol"] = "USDT"
         batch.append(tx)
 
     await checker._send_notifications_for_batch(
@@ -1461,7 +1447,6 @@ async def test_prefetch_skips_bulk_when_cache_smaller_than_batch(
             BLOCK_ADDR1_START + 1 + i, s, ADDR1, USDT_CONTRACT,
             tx_hash=f"0xsmall{i:02d}",
         )
-        tx["token_symbol"] = "USDT"
         batch.append(tx)
 
     with caplog.at_level(logging.WARNING):
@@ -1498,7 +1483,6 @@ async def test_prefetch_continues_when_bulk_db_call_fails(
         USDT_CONTRACT,
         tx_hash="0xfail01",
     )
-    tx["token_symbol"] = "USDT"
 
     with caplog.at_level(logging.WARNING):
         await checker._send_notifications_for_batch(
@@ -1534,7 +1518,6 @@ async def test_prefetch_continues_when_bulk_contract_call_fails(
     tx = create_mock_tx(
         BLOCK_ADDR1_START + 1, sender, ADDR1, USDT_CONTRACT, tx_hash="0xfail02"
     )
-    tx["token_symbol"] = "USDT"
 
     with caplog.at_level(logging.WARNING):
         await checker._send_notifications_for_batch(

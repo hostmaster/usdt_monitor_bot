@@ -6,7 +6,7 @@ import aiohttp
 import pytest
 
 from tests.conftest import make_json_session_mock
-from usdt_monitor_bot.moralis import MoralisClient, MoralisError, _normalize_tx
+from usdt_monitor_bot.moralis import MoralisClient, MoralisError
 
 CONTRACT = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 ADDRESS = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -32,46 +32,6 @@ def mock_config():
     return config
 
 
-# --- _normalize_tx ---
-
-
-def test_normalize_tx_field_mapping():
-    result = _normalize_tx(SAMPLE_MORALIS_TX)
-    assert result["hash"] == "0xtxhash1"
-    assert result["blockNumber"] == "19000000"
-    assert result["from"] == "0xsender"
-    assert result["to"] == ADDRESS
-    assert result["value"] == "1000000"
-    assert result["contractAddress"] == CONTRACT
-    assert result["tokenName"] == "Tether USD"
-    assert result["tokenSymbol"] == "USDT"
-    assert result["tokenDecimal"] == "6"
-
-
-def test_normalize_tx_iso_timestamp_converted():
-    result = _normalize_tx(SAMPLE_MORALIS_TX)
-    # Should be a unix timestamp string (numeric)
-    assert result["timeStamp"].isdigit()
-    assert int(result["timeStamp"]) > 1_600_000_000
-
-
-def test_normalize_tx_default_gas_fields():
-    result = _normalize_tx(SAMPLE_MORALIS_TX)
-    assert result["gas"] == "0"
-    assert result["gasPrice"] == "0"
-    assert result["gasUsed"] == "0"
-    assert result["nonce"] == "0"
-    assert result["confirmations"] == "0"
-
-
-def test_normalize_tx_missing_fields():
-    result = _normalize_tx({})
-    assert result["hash"] == ""
-    assert result["blockNumber"] == "0"
-    assert result["timeStamp"] == "0"
-    assert result["value"] == "0"
-
-
 # --- get_token_transactions ---
 
 
@@ -80,11 +40,13 @@ async def test_get_token_transactions_success(mock_config):
     client = MoralisClient(mock_config)
     client._session = mock_session
 
-    result = await client.get_token_transactions(CONTRACT, ADDRESS)
+    result = await client.get_token_transactions(CONTRACT, ADDRESS, token_symbol="USDT")
 
-    assert len(result) == 1
-    assert result[0]["hash"] == "0xtxhash1"
-    assert result[0]["contractAddress"] == CONTRACT
+    assert len(result.transfers) == 1
+    assert result.transfers[0].tx_hash == "0xtxhash1"
+    assert result.transfers[0].token_symbol == "USDT"
+    assert result.transfers[0].value_raw == "1000000"
+    assert result.transfers[0].from_address == "0xsender"
 
 
 async def test_get_token_transactions_empty(mock_config):
@@ -93,7 +55,7 @@ async def test_get_token_transactions_empty(mock_config):
     client._session = mock_session
 
     result = await client.get_token_transactions(CONTRACT, ADDRESS)
-    assert result == []
+    assert result.transfers == []
 
 
 async def test_get_token_transactions_401_raises(mock_config):

@@ -10,7 +10,7 @@ import asyncio
 import logging
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Third-party
 import aiohttp
@@ -30,6 +30,7 @@ from usdt_monitor_bot.spam_detector import (
     SpamDetector,
     TransactionMetadata,
 )
+from usdt_monitor_bot.token_transfer import TokenTransfer
 from usdt_monitor_bot.transaction_parser import (
     convert_db_transaction_to_metadata,
     convert_to_transaction_metadata,
@@ -124,7 +125,7 @@ class TransactionChecker:
 
     async def _fetch_transactions_for_address(
         self, address_lower: str, query_start_block: int
-    ) -> tuple[list[dict], bool]:
+    ) -> tuple[list[TokenTransfer], bool, int]:
         """
         Fetch all token transactions for a single address from a specific block.
 
@@ -133,13 +134,16 @@ class TransactionChecker:
             query_start_block: The block number to start checking from
 
         Returns:
-            Tuple of (transactions, all_tokens_ok). The flag is True only if
-            every token was fetched without error. If any token fetch raised,
-            the caller MUST NOT advance the address's block checkpoint
-            — otherwise transactions for the failing token in the queried
-            block range would be silently skipped on subsequent cycles.
+            Tuple of (transactions, all_tokens_ok, max_block_seen). The flag is
+            True only if every token was fetched without error. If any token
+            fetch raised, the caller MUST NOT advance the address's block
+            checkpoint — otherwise transactions for the failing token in the
+            queried block range would be silently skipped on subsequent cycles.
+            max_block_seen is the highest in-range block in the raw payloads,
+            including rows the provider dropped while parsing.
         """
-        all_transactions: list[dict] = []
+        all_transactions: list[TokenTransfer] = []
+        max_block_seen = 0
         all_tokens_ok = True
         logging.debug(
             f"Fetching transactions for {address_lower} from block {query_start_block}"
@@ -150,19 +154,25 @@ class TransactionChecker:
         # manual sleep here would double-gate every request.
         for token in self._config.token_registry.get_all_tokens().values():
             try:
-                transactions = await self._etherscan.get_token_transactions(
+                batch = await self._etherscan.get_token_transactions(
                     token.contract_address,
                     address_lower,
                     start_block=query_start_block,
+                    token_symbol=token.symbol,
                 )
-                for tx in transactions:
-                    tx["token_symbol"] = token.symbol
-                all_transactions.extend(transactions)
             except Exception as e:
                 all_tokens_ok = False
                 self._handle_etherscan_error(e, token.symbol, address_lower)
+                continue
+            for tx in batch.transfers:
+                if tx.token_symbol == token.symbol:
+                    all_transactions.append(tx)
+                else:
+                    all_transactions.append(replace(tx, token_symbol=token.symbol))
+            if batch.max_block_seen > max_block_seen:
+                max_block_seen = batch.max_block_seen
 
-        return all_transactions, all_tokens_ok
+        return all_transactions, all_tokens_ok, max_block_seen
 
     async def _get_historical_transactions_metadata(
         self, address_lower: str, limit: int = 20
@@ -342,7 +352,7 @@ class TransactionChecker:
 
     async def _process_single_transaction(
         self,
-        tx: dict,
+        tx: TokenTransfer,
         user_ids: list[int],
         address_lower: str,
         historical_metadata: list[TransactionMetadata],
@@ -355,7 +365,7 @@ class TransactionChecker:
         Users can view spam transactions via /spam command.
 
         Args:
-            tx: Transaction dictionary
+            tx: Parsed token transfer
             user_ids: List of user IDs to notify
             address_lower: The monitored address
             historical_metadata: Historical transactions (will be updated)
@@ -363,13 +373,11 @@ class TransactionChecker:
         Returns:
             Number of notifications sent (excludes suppressed spam)
         """
-        tx_hash = tx.get("hash")
-        tx_token_symbol = tx.get("token_symbol")
+        tx_hash = tx.tx_hash
+        tx_token_symbol = tx.token_symbol
 
         if not tx_hash or not tx_token_symbol:
-            logging.debug(
-                f"Skipping tx without hash/symbol: {tx.get('hash', 'N/A')[:16]}"
-            )
+            logging.debug(f"Skipping tx without hash/symbol: {tx_hash[:16]}")
             return 0
 
         # Get token config
@@ -384,23 +392,22 @@ class TransactionChecker:
 
         if self._spam_detection_enabled:
             tx_metadata = convert_to_transaction_metadata(tx, token_config.decimals)
-            if tx_metadata:
-                risk_analysis = await self._enrich_transaction_metadata(
-                    tx_metadata,
-                    address_lower,
-                    historical_metadata,
-                    enrichment_ctx,
-                )
-                historical_metadata.append(tx_metadata)
+            risk_analysis = await self._enrich_transaction_metadata(
+                tx_metadata,
+                address_lower,
+                historical_metadata,
+                enrichment_ctx,
+            )
+            historical_metadata.append(tx_metadata)
 
-                # Log detected transaction with compact format
-                log_line = format_transaction_log(
-                    tx_metadata, tx_token_symbol, address_lower, risk_analysis
-                )
-                if risk_analysis.is_suspicious:
-                    logging.warning(log_line)
-                else:
-                    logging.info(log_line)
+            # Log detected transaction with compact format
+            log_line = format_transaction_log(
+                tx_metadata, tx_token_symbol, address_lower, risk_analysis
+            )
+            if risk_analysis.is_suspicious:
+                logging.warning(log_line)
+            else:
+                logging.info(log_line)
 
         # Store transaction if metadata was created
         if tx_metadata:
@@ -444,7 +451,7 @@ class TransactionChecker:
         return sent_count
 
     async def _prefetch_enrichment_context(
-        self, batch: list[dict], address_lower: str
+        self, batch: list[TokenTransfer], address_lower: str
     ) -> EnrichmentContext:
         """Pre-fetch sender history and contract ages for an entire batch.
 
@@ -459,11 +466,7 @@ class TransactionChecker:
         to single-address lookups, matching pre-feature behaviour.
         """
         unique_senders = list(
-            {
-                (tx.get("from") or "").lower()
-                for tx in batch
-                if tx.get("from")
-            }
+            {tx.from_address.lower() for tx in batch if tx.from_address}
         )
 
         # 1. Bulk sender-history lookup: 1 DB roundtrip instead of N.
@@ -520,7 +523,7 @@ class TransactionChecker:
         return EnrichmentContext(known_senders=known_senders)
 
     async def _send_notifications_for_batch(
-        self, user_ids: list[int], batch: list[dict], address_lower: str
+        self, user_ids: list[int], batch: list[TokenTransfer], address_lower: str
     ) -> None:
         """
         Send notifications for a batch of transactions with spam detection.
@@ -550,7 +553,7 @@ class TransactionChecker:
                 )
             except Exception as e:
                 logging.error(
-                    f"Process tx error {tx.get('hash', 'N/A')[:16]}: {e}", exc_info=True
+                    f"Process tx error {tx.tx_hash[:16]}: {e}", exc_info=True
                 )
 
         if notifications_sent > 0:
@@ -561,16 +564,19 @@ class TransactionChecker:
     async def _process_address_transactions(
         self,
         address_lower: str,
-        all_transactions: list[dict],
+        all_transactions: list[TokenTransfer],
         start_block: int,
         latest_block: int | None = None,
+        observed_max_block: int = 0,
     ) -> AddressProcessingResult:
         """
         Orchestrate filtering, notification, and determine the max block to update to.
 
         Args:
             address_lower: The monitored address (lowercase)
-            all_transactions: All transactions fetched from Etherscan
+            all_transactions: Parsed transfers fetched for this address
+            observed_max_block: Highest in-range block in the raw provider
+                payloads, including rows dropped during parsing.
             start_block: The starting block number
 
         Returns:
@@ -579,11 +585,12 @@ class TransactionChecker:
             max_block_in_processed_batch ensures we never persist a lower block and re-notify.
         """
         if not all_transactions:
-            # No transactions found - return start_block to indicate we've checked up to this point
-            # The caller will update the block number to record the check
-            # Cap start_block to latest_block if available to prevent getting ahead of blockchain
+            # No parsed transfers. Still advance to a block the provider saw on a
+            # row it had to drop, so a malformed tip does not pin the cursor.
+            # Cap to latest_block when available so we do not get ahead of the chain.
+            final_block = max(start_block, observed_max_block)
             final_block = self._block_tracker.cap_block_to_latest(
-                start_block,
+                final_block,
                 latest_block,
                 address_lower,
                 context="no transactions found",
@@ -592,8 +599,9 @@ class TransactionChecker:
 
         # Always update to the highest block seen to avoid re-scanning
         # But cap it to latest_block if available to prevent getting ahead of blockchain
-        tx_block_numbers = [int(tx.get("blockNumber", 0)) for tx in all_transactions]
+        tx_block_numbers = [tx.block_number for tx in all_transactions]
         max_seen_block = max(tx_block_numbers) if tx_block_numbers else 0
+        max_seen_block = max(max_seen_block, observed_max_block)
         max_seen_block = self._block_tracker.cap_block_to_latest(
             max_seen_block, latest_block, address_lower
         )
@@ -607,9 +615,9 @@ class TransactionChecker:
         # Dedupe by tx_hash: API can return duplicate events (same tx in multiple token responses,
         # or multiple transfer events for the same token in one tx). Notify at most once per user per tx per cycle.
         seen_hashes: set[str] = set()
-        unique_batch: list[dict] = []
+        unique_batch: list[TokenTransfer] = []
         for tx in processing_batch:
-            h = tx.get("hash")
+            h = tx.tx_hash
             if h and h not in seen_hashes:
                 seen_hashes.add(h)
                 unique_batch.append(tx)
@@ -628,9 +636,7 @@ class TransactionChecker:
             return AddressProcessingResult(result_block, 0, 0)
 
         # Highest block among txs we are about to process; we must never persist a lower block
-        max_block_in_batch = max(
-            int(tx.get("blockNumber", 0)) for tx in processing_batch
-        )
+        max_block_in_batch = max(tx.block_number for tx in processing_batch)
 
         user_ids = await self._db.get_users_for_address(address_lower)
         if not user_ids:
@@ -749,7 +755,11 @@ class TransactionChecker:
                         f"No latest block for {address_lower[:8]}..., proceeding without cap"
                     )
 
-                raw_transactions, all_tokens_ok = await self._fetch_transactions_for_address(
+                (
+                    raw_transactions,
+                    all_tokens_ok,
+                    observed_max_block,
+                ) = await self._fetch_transactions_for_address(
                     address_lower, start_block + 1
                 )
 
@@ -758,7 +768,11 @@ class TransactionChecker:
                     local_stats["addresses_with_transactions"] += 1
 
                 result = await self._process_address_transactions(
-                    address_lower, raw_transactions, start_block, latest_block
+                    address_lower,
+                    raw_transactions,
+                    start_block,
+                    latest_block,
+                    observed_max_block,
                 )
                 new_last_block = result.new_last_block
                 processed_count = result.processed_count

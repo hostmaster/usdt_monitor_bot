@@ -7,6 +7,7 @@ from typing import Protocol, runtime_checkable
 import aiohttp
 
 from usdt_monitor_bot.etherscan import EtherscanError
+from usdt_monitor_bot.token_transfer import TokenTransferBatch
 
 
 class ProviderError(Exception):
@@ -20,8 +21,13 @@ class BlockchainProvider(Protocol):
     """Protocol satisfied by EtherscanClient and all fallback clients."""
 
     async def get_token_transactions(
-        self, contract_address: str, address: str, start_block: int = 0
-    ) -> list[dict]: ...
+        self,
+        contract_address: str,
+        address: str,
+        start_block: int = 0,
+        *,
+        token_symbol: str = "",
+    ) -> TokenTransferBatch: ...
 
     async def get_latest_block_number(self) -> int | None: ...
 
@@ -166,10 +172,19 @@ class WithFallback:
         raise RuntimeError("All providers unavailable (all circuit breakers open)")
 
     async def get_token_transactions(
-        self, contract_address: str, address: str, start_block: int = 0
-    ) -> list[dict]:
+        self,
+        contract_address: str,
+        address: str,
+        start_block: int = 0,
+        *,
+        token_symbol: str = "",
+    ) -> TokenTransferBatch:
         return await self._call_with_fallback(
-            "get_token_transactions", contract_address, address, start_block
+            "get_token_transactions",
+            contract_address,
+            address,
+            start_block,
+            token_symbol=token_symbol,
         )
 
     async def get_latest_block_number(self) -> int | None:

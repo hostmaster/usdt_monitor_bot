@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from usdt_monitor_bot.constants import MAX_VALID_BLOCK_NUMBER
 from usdt_monitor_bot.spam_detector_models import RiskAnalysis, TransactionMetadata
+from usdt_monitor_bot.token_transfer import TokenTransfer
 
 
 def parse_timestamp(timestamp_str: str) -> datetime | None:
@@ -28,59 +29,32 @@ def parse_timestamp(timestamp_str: str) -> datetime | None:
 
 
 def convert_to_transaction_metadata(
-    tx: dict, token_decimals: int
-) -> TransactionMetadata | None:
+    tx: TokenTransfer, token_decimals: int
+) -> TransactionMetadata:
     """
-    Convert Etherscan transaction dict to TransactionMetadata.
+    Convert a parsed token transfer to TransactionMetadata.
+
+    ``value_raw`` is base units. This divides by ``10**token_decimals``.
 
     Args:
-        tx: Transaction dictionary from Etherscan API
+        tx: Parsed token transfer
         token_decimals: Number of decimals for the token (e.g., 6 for USDT)
 
     Returns:
-        TransactionMetadata object or None if conversion fails
+        TransactionMetadata with a human-scaled value
     """
-    try:
-        tx_hash = tx.get("hash")
-        from_address = tx.get("from", "")
-        to_address = tx.get("to", "")
-        block_number = int(tx.get("blockNumber", 0))
-        timestamp_str = tx.get("timeStamp", "0")
-        value_str = tx.get("value", "0")
-
-        if not tx_hash or not from_address or not to_address:
-            logging.debug(f"Missing fields in tx: {tx.get('hash', 'N/A')[:16]}")
-            return None
-
-        # Convert timestamp
-        try:
-            timestamp = datetime.fromtimestamp(int(timestamp_str), tz=UTC)
-        except (ValueError, TypeError) as e:
-            logging.debug(f"Invalid timestamp in tx {tx_hash[:16]}: {e}")
-            return None
-
-        # Convert value from token units to USDT (divide by 10^decimals)
-        try:
-            value_raw = Decimal(value_str)
-            value_usdt = value_raw / Decimal(10**token_decimals)
-        except (ValueError, TypeError) as e:
-            logging.debug(f"Invalid value in tx {tx_hash[:16]}: {e}")
-            return None
-
-        return TransactionMetadata(
-            tx_hash=tx_hash,
-            from_address=from_address,
-            to_address=to_address,
-            value=value_usdt,
-            block_number=block_number,
-            timestamp=timestamp,
-            is_new_address=False,  # Set by caller after database check
-            contract_age_blocks=0,  # Set by caller after Etherscan query
-            gas_price=0,  # Not available in token transfer API
-        )
-    except Exception as e:
-        logging.debug(f"Metadata conversion error: {e}", exc_info=True)
-        return None
+    value_usdt = Decimal(tx.value_raw) / Decimal(10**token_decimals)
+    return TransactionMetadata(
+        tx_hash=tx.tx_hash,
+        from_address=tx.from_address,
+        to_address=tx.to_address,
+        value=value_usdt,
+        block_number=tx.block_number,
+        timestamp=datetime.fromtimestamp(tx.timestamp, tz=UTC),
+        is_new_address=False,  # Set by caller after database check
+        contract_age_blocks=0,  # Set by caller after Etherscan query
+        gas_price=0,  # Not available in token transfer API
+    )
 
 
 def convert_db_transaction_to_metadata(
@@ -117,16 +91,16 @@ def convert_db_transaction_to_metadata(
 
 
 def filter_transactions(
-    all_transactions: list[dict],
+    all_transactions: list[TokenTransfer],
     start_block: int,
     max_age_days: int,
     max_per_check: int,
-) -> list[dict]:
+) -> list[TokenTransfer]:
     """
     Filter transactions by block, age, and limit the count.
 
     Args:
-        all_transactions: List of all transactions to filter
+        all_transactions: Parsed transfers to filter
         start_block: Block number to filter from (exclusive)
         max_age_days: Maximum transaction age in days
         max_per_check: Maximum number of transactions to return
@@ -137,33 +111,29 @@ def filter_transactions(
     current_time = datetime.now(UTC)
     max_age_seconds = max_age_days * 24 * 60 * 60
 
-    filtered = []
+    filtered: list[TokenTransfer] = []
     for tx in all_transactions:
-        try:
-            block_num = int(tx.get("blockNumber", 0))
-            if not (0 < block_num <= MAX_VALID_BLOCK_NUMBER):
-                logging.warning(f"Block number out of range ({block_num}), skipping tx {tx.get('hash', 'N/A')[:16]}")
-                continue
-            if block_num <= start_block:
-                continue
+        block_num = tx.block_number
+        if not (0 < block_num <= MAX_VALID_BLOCK_NUMBER):
+            logging.warning(
+                f"Block number out of range ({block_num}), skipping tx {tx.tx_hash[:16]}"
+            )
+            continue
+        if block_num <= start_block:
+            continue
 
-            age_seconds = (
-                current_time
-                - datetime.fromtimestamp(
-                    int(tx.get("timeStamp", 0)), tz=UTC
-                )
-            ).total_seconds()
+        age_seconds = (
+            current_time - datetime.fromtimestamp(tx.timestamp, tz=UTC)
+        ).total_seconds()
 
-            if age_seconds > max_age_seconds:
-                logging.debug(f"Skip old tx: {tx.get('hash', '')[:16]}...")
-                continue
+        if age_seconds > max_age_seconds:
+            logging.debug(f"Skip old tx: {tx.tx_hash[:16]}...")
+            continue
 
-            filtered.append(tx)
-        except (ValueError, TypeError) as e:
-            logging.debug(f"Invalid tx data {tx.get('hash', 'N/A')[:16]}: {e}")
+        filtered.append(tx)
 
     # Sort ascending, then take the last N to get the newest, already in chronological order
-    filtered.sort(key=lambda x: int(x.get("blockNumber", 0)))
+    filtered.sort(key=lambda x: x.block_number)
     return filtered[-max_per_check:] if max_per_check > 0 else []
 
 

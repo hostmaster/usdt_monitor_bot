@@ -13,6 +13,7 @@ from usdt_monitor_bot.blockchain_provider import (
 )
 from usdt_monitor_bot.config import BotConfig
 from usdt_monitor_bot.constants import MAX_VALID_BLOCK_NUMBER
+from usdt_monitor_bot.token_transfer import TokenTransferBatch, parse_token_transfer_batch
 
 _MORALIS_BASE_URL = "https://deep-index.moralis.io/api/v2.2"
 
@@ -21,38 +22,6 @@ class MoralisError(ProviderError):
     """Raised when the Moralis API returns an error."""
 
     pass
-
-
-def _iso_to_unix(iso_str: str) -> str:
-    """Convert an ISO 8601 datetime string to a unix timestamp string."""
-    try:
-        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-        return str(int(dt.timestamp()))
-    except (ValueError, AttributeError):
-        return iso_str
-
-
-def _normalize_tx(tx: dict) -> dict:
-    """Map a Moralis ERC20 transfer dict to the Etherscan field shape."""
-    ts_raw = tx.get("block_timestamp", "")
-    ts = _iso_to_unix(ts_raw) if ts_raw else "0"
-    return {
-        "hash": tx.get("transaction_hash", ""),
-        "blockNumber": str(tx.get("block_number", "0")),
-        "timeStamp": ts,
-        "from": tx.get("from_address", ""),
-        "to": tx.get("to_address", ""),
-        "value": tx.get("value", "0"),
-        "contractAddress": tx.get("address", ""),
-        "tokenName": tx.get("token_name", ""),
-        "tokenSymbol": tx.get("token_symbol", ""),
-        "tokenDecimal": str(tx.get("token_decimals", "0")),
-        "gas": "0",
-        "gasPrice": "0",
-        "gasUsed": "0",
-        "nonce": "0",
-        "confirmations": "0",
-    }
 
 
 class MoralisClient:
@@ -100,8 +69,13 @@ class MoralisClient:
                 self._session = self._create_session()
 
     async def get_token_transactions(
-        self, contract_address: str, address: str, start_block: int = 0
-    ) -> list[dict]:
+        self,
+        contract_address: str,
+        address: str,
+        start_block: int = 0,
+        *,
+        token_symbol: str = "",
+    ) -> TokenTransferBatch:
         await self._ensure_session()
 
         url = f"{_MORALIS_BASE_URL}/{address}/erc20/transfers"
@@ -128,7 +102,7 @@ class MoralisClient:
                         f"API request failed with status {response.status}"
                     )
                 data = await response.json(content_type=None)
-                return [_normalize_tx(tx) for tx in data.get("result", [])]
+                return parse_token_transfer_batch(data.get("result", []), token_symbol)
         except ValueError as e:
             raise MoralisError(f"Invalid JSON response: {e}") from e
 
