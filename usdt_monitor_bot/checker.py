@@ -10,7 +10,7 @@ import asyncio
 import logging
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 # Third-party
 import aiohttp
@@ -164,11 +164,13 @@ class TransactionChecker:
                 all_tokens_ok = False
                 self._handle_etherscan_error(e, token.symbol, address_lower)
                 continue
-            for tx in batch.transfers:
-                if tx.token_symbol == token.symbol:
-                    all_transactions.append(tx)
-                else:
-                    all_transactions.append(replace(tx, token_symbol=token.symbol))
+            # A non-empty payload that produced no transfers is a provider
+            # shape failure. Do not take its block, or the cursor walks past
+            # every transfer while parsing keeps failing.
+            if batch.dropped_count and not batch.transfers:
+                all_tokens_ok = False
+                continue
+            all_transactions.extend(batch.transfers)
             if batch.max_block_seen > max_block_seen:
                 max_block_seen = batch.max_block_seen
 

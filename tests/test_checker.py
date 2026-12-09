@@ -445,13 +445,33 @@ async def test_fetch_transactions_partial_failure(
         batch([tx_usdc]),
     ]
 
-    result, all_ok, _max_block = await checker._fetch_transactions_for_address(
+    result, all_ok, max_block = await checker._fetch_transactions_for_address(
         ADDR1.lower(), 0
     )
 
     assert len(result) == 1
     assert result[0].token_symbol == "USDC"
     assert all_ok is False
+    assert max_block == tx_usdc.block_number
+
+
+async def test_fetch_total_parse_failure_does_not_contribute_block(
+    checker: TransactionChecker, mock_etherscan_client: AsyncMock
+):
+    """A payload that parses to nothing is a failed token, not an empty scan."""
+    tx_usdc = create_mock_tx(40, "s", "r", USDC_CONTRACT)
+    mock_etherscan_client.get_token_transactions.side_effect = [
+        TokenTransferBatch(transfers=[], max_block_seen=900, dropped_count=3),
+        batch([tx_usdc]),
+    ]
+
+    result, all_ok, max_block = await checker._fetch_transactions_for_address(
+        ADDR1.lower(), 0
+    )
+
+    assert result == [tx_usdc]
+    assert all_ok is False
+    assert max_block == tx_usdc.block_number
 
 
 async def test_partial_token_failure_does_not_advance_block(
@@ -484,6 +504,39 @@ async def test_partial_token_failure_does_not_advance_block(
 
     # The USDC transaction may still be processed and notified,
     # but the block checkpoint must NOT advance past the failed range.
+    mock_db_manager.update_last_checked_block.assert_not_awaited()
+
+
+async def test_total_parse_failure_does_not_advance_block(
+    checker: TransactionChecker,
+    mock_db_manager: AsyncMock,
+    mock_etherscan_client: AsyncMock,
+    mock_notifier: AsyncMock,
+):
+    """Every row dropped for one token must leave the checkpoint where it is.
+
+    The other token can still be parsed. Advancing would skip the failed
+    token's range on the next cycle.
+    """
+    checker._spam_detection_enabled = False
+    tx_usdc = create_mock_tx(
+        BLOCK_ADDR1_START + 5, "0xsender", ADDR1, USDC_CONTRACT
+    )
+    mock_db_manager.get_distinct_addresses.return_value = [ADDR1]
+    mock_db_manager.get_last_checked_block.return_value = BLOCK_ADDR1_START
+    mock_db_manager.get_users_for_address.return_value = [USER1]
+    mock_etherscan_client.get_token_transactions.side_effect = [
+        TokenTransferBatch(
+            transfers=[],
+            max_block_seen=BLOCK_ADDR1_START + 9,
+            dropped_count=4,
+        ),
+        batch([tx_usdc]),
+    ]
+    mock_etherscan_client.get_latest_block_number.return_value = BLOCK_ADDR1_START + 100
+
+    await checker.check_all_addresses()
+
     mock_db_manager.update_last_checked_block.assert_not_awaited()
 
 

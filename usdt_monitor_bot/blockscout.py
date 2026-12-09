@@ -110,7 +110,7 @@ class BlockscoutClient:
                     if "No transactions found" in message:
                         return TokenTransferBatch(transfers=[], max_block_seen=0)
                     raise BlockscoutError(f"API error: {message}")
-                self._rate_limiter.on_success()
+                await self._rate_limiter.on_success()
                 return parse_token_transfer_batch(data.get("result", []), token_symbol)
         except ValueError as e:
             raise BlockscoutError(f"Invalid JSON response: {e}") from e
@@ -139,7 +139,7 @@ class BlockscoutClient:
                 block_number = int(result, 16)
                 if not (0 < block_number <= MAX_VALID_BLOCK_NUMBER):
                     return None
-                self._rate_limiter.on_success()
+                await self._rate_limiter.on_success()
                 return block_number
         except (ValueError, TypeError):
             return None
@@ -182,7 +182,7 @@ class BlockscoutClient:
                 parsed = int(block_number)
                 if not (0 < parsed <= MAX_VALID_BLOCK_NUMBER):
                     return None
-                self._rate_limiter.on_success()
+                await self._rate_limiter.on_success()
                 return parsed
         except (ValueError, TypeError, KeyError):
             return None

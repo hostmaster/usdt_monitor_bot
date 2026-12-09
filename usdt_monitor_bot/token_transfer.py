@@ -29,15 +29,21 @@ class TokenTransfer:
 
 @dataclass(frozen=True)
 class TokenTransferBatch:
-    """Parsed transfers plus the highest in-range block seen in the raw payload.
+    """Parsed transfers plus how the raw payload was treated.
 
-    ``max_block_seen`` includes rows that were dropped for a bad hash, address,
-    timestamp, or value. The checker uses it to advance the cursor past a
-    malformed tip so the next cycle does not refetch that block forever.
+    ``max_block_seen`` includes rows dropped for a bad hash, address, timestamp,
+    or value. The checker advances the cursor past that block when at least one
+    row parsed, so a single malformed tip is not fetched forever.
+
+    ``dropped_count`` is the number of raw rows that did not become a transfer.
+    A non-empty payload with zero transfers is a total parse failure: the
+    checker must not advance the checkpoint, or a provider shape change would
+    skip every transfer while the cursor walked forward.
     """
 
     transfers: list[TokenTransfer]
     max_block_seen: int
+    dropped_count: int = 0
 
 
 def _canonical_fields(raw: dict) -> dict:
@@ -89,7 +95,8 @@ def _value_raw(value: object) -> str | None:
     """Return the base-unit amount as a string, or None if it is not usable.
 
     The string is not scaled. Callers that need a human amount divide by the
-    token decimals later.
+    token decimals later. ERC-20 base units are integers, so a fractional
+    amount is rejected. Integral scientific notation (``"1E6"``) is accepted.
     """
     if isinstance(value, bool) or value is None:
         return None
@@ -106,6 +113,8 @@ def _value_raw(value: object) -> str | None:
         except InvalidOperation:
             return None
         if not amount.is_finite() or amount < 0:
+            return None
+        if amount != amount.to_integral_value():
             return None
         return text
     return None
@@ -174,14 +183,27 @@ def parse_token_transfer_batch(rows: list, token_symbol: str) -> TokenTransferBa
     """
     transfers: list[TokenTransfer] = []
     max_block_seen = 0
+    dropped_count = 0
     for raw in rows:
         if not isinstance(raw, dict):
+            dropped_count += 1
             continue
         fields = _canonical_fields(raw)
         block = observed_block_number(fields)
         if block is not None and block > max_block_seen:
             max_block_seen = block
         parsed = parse_token_transfer(fields, token_symbol)
-        if parsed is not None:
-            transfers.append(parsed)
-    return TokenTransferBatch(transfers=transfers, max_block_seen=max_block_seen)
+        if parsed is None:
+            dropped_count += 1
+            continue
+        transfers.append(parsed)
+    if rows and not transfers:
+        label = token_symbol or "unknown"
+        logging.warning(
+            f"All {dropped_count} token transfer rows dropped for {label}"
+        )
+    return TokenTransferBatch(
+        transfers=transfers,
+        max_block_seen=max_block_seen,
+        dropped_count=dropped_count,
+    )

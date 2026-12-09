@@ -1,5 +1,6 @@
 """Tests for parsing provider rows into TokenTransfer."""
 
+import logging
 from decimal import Decimal
 
 from usdt_monitor_bot.constants import MAX_VALID_BLOCK_NUMBER
@@ -72,23 +73,46 @@ def test_parse_drops_missing_hash_invalid_timestamp_and_value():
         is None
     )
     assert parse_token_transfer(_etherscan_row(value="not-a-number"), "USDT") is None
+    assert parse_token_transfer(_etherscan_row(value="1.5"), "USDT") is None
 
 
-def test_batch_records_block_of_rejected_row():
+def test_parse_accepts_integral_scientific_notation():
+    parsed = parse_token_transfer(_etherscan_row(value="1E6"), "USDT")
+    assert parsed is not None
+    assert parsed.value_raw == "1E6"
+
+
+def test_batch_records_block_of_rejected_row(caplog):
     valid = _etherscan_row(hash="0xgood", blockNumber="100")
     bad_timestamp = _etherscan_row(
         hash="0xbad", blockNumber="250", timeStamp="not-a-timestamp"
     )
-    batch = parse_token_transfer_batch([valid, bad_timestamp], "USDT")
+    with caplog.at_level(logging.WARNING):
+        batch = parse_token_transfer_batch([valid, bad_timestamp], "USDT")
     assert [tx.tx_hash for tx in batch.transfers] == ["0xgood"]
     assert batch.max_block_seen == 250
+    assert batch.dropped_count == 1
+    assert "All " not in caplog.text
 
 
-def test_batch_ignores_out_of_range_block():
+def test_batch_warns_when_every_row_is_dropped(caplog):
+    bad = _etherscan_row(timeStamp="not-a-timestamp", blockNumber="250")
+    with caplog.at_level(logging.WARNING):
+        batch = parse_token_transfer_batch([bad, "not-a-dict"], "USDT")
+    assert batch.transfers == []
+    assert batch.dropped_count == 2
+    assert batch.max_block_seen == 250
+    assert "All 2 token transfer rows dropped for USDT" in caplog.text
+
+
+def test_batch_ignores_out_of_range_block(caplog):
     row = _etherscan_row(blockNumber=str(MAX_VALID_BLOCK_NUMBER + 1))
-    batch = parse_token_transfer_batch([row], "USDT")
+    with caplog.at_level(logging.WARNING):
+        batch = parse_token_transfer_batch([row], "USDT")
     assert batch.transfers == []
     assert batch.max_block_seen == 0
+    assert batch.dropped_count == 1
+    assert "All 1 token transfer rows dropped for USDT" in caplog.text
 
 
 def test_convert_scales_base_units():

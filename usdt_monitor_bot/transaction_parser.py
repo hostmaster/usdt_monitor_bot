@@ -42,6 +42,11 @@ def convert_to_transaction_metadata(
 
     Returns:
         TransactionMetadata with a human-scaled value
+
+    Raises:
+        InvalidOperation: ``value_raw`` is not a decimal string.
+        OverflowError: ``timestamp`` is outside the platform's range.
+        ValueError: ``timestamp`` cannot be converted.
     """
     value_usdt = Decimal(tx.value_raw) / Decimal(10**token_decimals)
     return TransactionMetadata(
