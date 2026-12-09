@@ -1,8 +1,44 @@
 # Code Review: `typed-token-transfers` vs `main`
 
-Date: 2026-12-09 (second pass, resolved)
-Scope: `git diff main...typed-token-transfers`, full source inspection of touched modules.
-Verification at review time: `pytest` (388 passed), `ruff check usdt_monitor_bot/ tests/` (clean). Follow-up tests for this resolution passed (`ruff` clean).
+Date: 2026-12-09 (third pass, resolved)
+Scope: `git diff main...typed-token-transfers`, full source inspection of touched modules, plus the Python-pin commits the branch carries (`Dockerfile`, `docker-compose.yml`, `Taskfile.yml`, workflows).
+Verification at review time: full `pytest` suite green (the two initial errors were the review environment missing `pytest-mock`, not the branch), `ruff check usdt_monitor_bot/ tests/` clean. The timestamp P2 was reproduced, then fixed. Follow-up parser and checker tests passed.
+
+## Summary
+
+The third-pass P2 and both P3s are fixed. An out-of-range timestamp is dropped at parse time instead of raising inside `filter_transactions`. The image build defaults to Python 3.14.10 in both the Dockerfile and Compose. The checker names the parsed list `transfers`.
+
+## Findings
+
+### P2 — Unbounded timestamp poisoned an address's whole cycle — fixed
+
+**Files:** `usdt_monitor_bot/token_transfer.py`, `usdt_monitor_bot/transaction_parser.py`
+
+`_as_unix_timestamp` accepted any integer. `filter_transactions` then called `datetime.fromtimestamp` with no per-row catch, which raises `OSError` or `OverflowError`. That exception sat in `_process_address_transactions`, inside the address-level handler, so one row blocked both tokens on that address every cycle. The checkpoint stayed put.
+
+The integer path and the ISO path now both go through `_bounded_unix`: `0 <= ts <= 253402300799` (`9999-12-31 23:59:59` UTC). A value outside that range, or a `timestamp()` call that itself raises, returns `None` and the row is a normal drop. One bad timestamp beside valid transfers still advances `max_block_seen`. A payload of only bad timestamps is a total parse failure and fails over. `test_parse_rejects_timestamp_fromtimestamp_cannot_store`.
+
+### P3 — `Dockerfile` `ARG PYTHON_VERSION` had no default — fixed
+
+**Files:** `Dockerfile`, `docker-compose.yml`
+
+`ARG PYTHON_VERSION=3.14.10`, matching `.python-version`. Compose was still passing `${PYTHON_VERSION:-}`, and an explicit empty build-arg overrides the Dockerfile default, so Compose now uses `${PYTHON_VERSION:-3.14.10}`. Taskfile and CI still pass the pin from `.python-version`.
+
+### P3 — Stale names after the dict migration — fixed
+
+**File:** `usdt_monitor_bot/checker.py`
+
+The fetch result in `_process_single_address` is `transfers`. `_send_notifications_for_batch` documents a list of parsed token transfers. `BlockTracker` still takes the sequence positionally and only checks whether it is empty.
+
+## Still deferred
+
+- `float(tx.value_raw)` in the notifier is display-only and receives a parser-validated decimal string. Precision loss only affects the 2-dp display of very large base-unit values.
+- `@runtime_checkable` does not check the new `get_token_transactions` signature. No out-of-tree implementor.
+- This file lives at the repo root. It will go stale after merge; drop it before merging unless review records stay in the tree.
+
+---
+
+# Second pass (2026-12-09, earlier commit) — resolved
 
 ## Summary
 
@@ -50,10 +86,10 @@ A timestamp with no offset is treated as UTC before `timestamp()`. `Z` and Unix 
 
 `parse_token_transfer_batch` rejects a non-list with `Token transfer payload for SYMBOL was not a list` and returns `dropped_count=1` and no transfers, so the fallback loop treats it as `ProviderParseError`. `test_batch_non_list_payload_is_one_drop`.
 
-## Still deferred
+## Still deferred (second pass)
 
 - `@runtime_checkable` does not check the new `get_token_transactions` signature. No out-of-tree implementor.
-- `Dockerfile` `ARG PYTHON_VERSION` has no default. That belongs to the Python-pin commits, not this change.
+- `Dockerfile` `ARG PYTHON_VERSION` had no default. Fixed in the third pass: the pin commits are on this branch, and both the Dockerfile and Compose now default to 3.14.10.
 - `float(tx.value_raw)` in the notifier is display-only and now receives a parser-validated decimal string.
 
 ---

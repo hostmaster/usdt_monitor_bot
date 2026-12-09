@@ -93,6 +93,15 @@ def test_parse_drops_missing_hash_invalid_timestamp_and_value():
     assert parse_token_transfer(_etherscan_row(value="1.5"), "USDT") is None
 
 
+def test_parse_rejects_timestamp_fromtimestamp_cannot_store():
+    row = _etherscan_row(timeStamp="99999999999999999", blockNumber="250")
+    assert parse_token_transfer(row, "USDT") is None
+    batch = parse_token_transfer_batch([row], "USDT")
+    assert batch.transfers == []
+    assert batch.dropped_count == 1
+    assert batch.max_block_seen == 250
+
+
 def test_parse_accepts_integral_scientific_notation():
     parsed = parse_token_transfer(_etherscan_row(value="1E6"), "USDT")
     assert parsed is not None

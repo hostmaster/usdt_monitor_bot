@@ -13,6 +13,9 @@ from decimal import Decimal, InvalidOperation
 
 from usdt_monitor_bot.constants import MAX_VALID_BLOCK_NUMBER
 
+# 9999-12-31 23:59:59 UTC. datetime.fromtimestamp accepts this and rejects larger values.
+_MAX_UNIX_TIMESTAMP = 253_402_300_799
+
 
 @dataclass(frozen=True)
 class TokenTransfer:
@@ -78,19 +81,30 @@ def _as_int(value: object) -> int | None:
     return None
 
 
+def _bounded_unix(ts: int) -> int | None:
+    """Return ``ts`` when ``fromtimestamp`` can store it, else None."""
+    if 0 <= ts <= _MAX_UNIX_TIMESTAMP:
+        return ts
+    return None
+
+
 def _as_unix_timestamp(value: object) -> int | None:
     if value is None or value == "":
         return None
     parsed = _as_int(value)
     if parsed is not None:
-        return parsed
+        return _bounded_unix(parsed)
     try:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (ValueError, TypeError):
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
-    return int(dt.timestamp())
+    try:
+        ts = int(dt.timestamp())
+    except (OSError, OverflowError, ValueError):
+        return None
+    return _bounded_unix(ts)
 
 
 def _value_raw(value: object) -> str | None:

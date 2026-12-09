@@ -532,7 +532,7 @@ class TransactionChecker:
 
         Args:
             user_ids: List of user IDs to notify
-            batch: List of transaction dictionaries to process
+            batch: Parsed token transfers to process
             address_lower: The monitored address (lowercase)
         """
         historical_metadata = await self._get_historical_transactions_metadata(
@@ -759,20 +759,20 @@ class TransactionChecker:
                     )
 
                 (
-                    raw_transactions,
+                    transfers,
                     all_tokens_ok,
                     observed_max_block,
                 ) = await self._fetch_transactions_for_address(
                     address_lower, start_block + 1
                 )
 
-                local_stats["total_transactions_found"] += len(raw_transactions)
-                if raw_transactions:
+                local_stats["total_transactions_found"] += len(transfers)
+                if transfers:
                     local_stats["addresses_with_transactions"] += 1
 
                 result = await self._process_address_transactions(
                     address_lower,
-                    raw_transactions,
+                    transfers,
                     start_block,
                     latest_block,
                     observed_max_block,
@@ -799,7 +799,7 @@ class TransactionChecker:
                 block_result = await self._block_tracker.determine_next_block(
                     start_block,
                     new_last_block,
-                    raw_transactions,
+                    transfers,
                     address_lower,
                     latest_block,
                 )
