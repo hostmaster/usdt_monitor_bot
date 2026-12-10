@@ -9,45 +9,36 @@ from aiogram.exceptions import TelegramAPIError
 from usdt_monitor_bot.config import BotConfig, TokenConfig
 from usdt_monitor_bot.notifier import NotificationService
 from usdt_monitor_bot.spam_detector import RiskAnalysis, RiskFlag
+from usdt_monitor_bot.token_transfer import TokenTransfer
 
 # Test data
 USER1 = 123456789
 USER2 = 987654321
 ADDR1 = "0x1234567890123456789012345678901234567890"
-TX1_INCOMING_USDT = {
-    "hash": "0x123",
-    "from": "0xabc",
-    "to": ADDR1,
-    "value": "1000000",  # 1 USDT (6 decimals)
-    "timeStamp": "1620000000",
-    "monitored_address": ADDR1,
-}
-TX2_INCOMING_USDC = {
-    "hash": "0x456",
-    "from": "0xdef",
-    "to": ADDR1,
-    "value": "2000000",  # 2 USDC (6 decimals)
-    "timeStamp": "1620000001",
-    "monitored_address": ADDR1,
-}
 
-# Add test data for invalid transactions
-TX_INVALID_VALUE = {
-    "hash": "0x789",
-    "from": "0xabc",
-    "to": ADDR1,
-    "value": "invalid",  # Invalid value format
-    "timeStamp": "1620000000",
-    "monitored_address": ADDR1,
-}
-TX_INVALID_TIMESTAMP = {
-    "hash": "0x789",
-    "from": "0xabc",
-    "to": ADDR1,
-    "value": "1000000",
-    "timeStamp": "invalid",  # Invalid timestamp
-    "monitored_address": ADDR1,
-}
+
+def _tx(**overrides) -> TokenTransfer:
+    fields = {
+        "tx_hash": "0x123",
+        "from_address": "0xabc",
+        "to_address": ADDR1,
+        "value_raw": "1000000",  # 1 token at 6 decimals
+        "block_number": 1,
+        "timestamp": 1620000000,
+        "token_symbol": "USDT",
+    }
+    fields.update(overrides)
+    return TokenTransfer(**fields)
+
+
+TX1_INCOMING_USDT = _tx()
+TX2_INCOMING_USDC = _tx(
+    tx_hash="0x456",
+    from_address="0xdef",
+    value_raw="2000000",
+    timestamp=1620000001,
+    token_symbol="USDC",
+)
 
 
 @pytest.fixture
@@ -84,7 +75,7 @@ async def test_send_token_notification_usdt(
     notifier: NotificationService, mock_telegram_bot
 ):
     """Test sending a notification for a USDT transaction."""
-    monitored_address = TX1_INCOMING_USDT["to"]  # Monitored address is the recipient
+    monitored_address = TX1_INCOMING_USDT.to_address
     await notifier.send_token_notification(
         USER1, TX1_INCOMING_USDT, "USDT", monitored_address
     )
@@ -100,7 +91,7 @@ async def test_send_token_notification_usdc(
     notifier: NotificationService, mock_telegram_bot
 ):
     """Test sending a notification for a USDC transaction."""
-    monitored_address = TX2_INCOMING_USDC["to"]  # Monitored address is the recipient
+    monitored_address = TX2_INCOMING_USDC.to_address
     # Update mock to return USDC config
     notifier._config.token_registry.get_token.return_value = TokenConfig(  # type: ignore[assignment]
         name="USD Coin",
@@ -127,7 +118,7 @@ async def test_send_token_notification_unknown_token(
     """Test handling of unknown token type."""
     # Configure mock to return None for unknown token
     notifier._config.token_registry.get_token.return_value = None  # type: ignore[assignment]
-    monitored_address = TX1_INCOMING_USDT["to"]
+    monitored_address = TX1_INCOMING_USDT.to_address
 
     # Should not raise an exception
     await notifier.send_token_notification(
@@ -142,28 +133,6 @@ async def test_send_token_notification_unknown_token(
     notifier._config.token_registry.get_token.assert_called_with("UNKNOWN_TOKEN")  # type: ignore[union-attr]
 
 
-async def test_send_token_notification_invalid_value(
-    notifier: NotificationService, mock_telegram_bot
-):
-    """Test handling of transaction with invalid value format."""
-    monitored_address = TX_INVALID_VALUE["to"]
-    await notifier.send_token_notification(
-        USER1, TX_INVALID_VALUE, "USDT", monitored_address
-    )
-    mock_telegram_bot.send_message.assert_not_called()
-
-
-async def test_send_token_notification_invalid_timestamp(
-    notifier: NotificationService, mock_telegram_bot
-):
-    """Test handling of transaction with invalid timestamp."""
-    monitored_address = TX_INVALID_TIMESTAMP["to"]
-    await notifier.send_token_notification(
-        USER1, TX_INVALID_TIMESTAMP, "USDT", monitored_address
-    )
-    mock_telegram_bot.send_message.assert_not_called()
-
-
 async def test_send_token_notification_outgoing_tx(
     notifier: NotificationService,
     mock_telegram_bot,
@@ -172,14 +141,11 @@ async def test_send_token_notification_outgoing_tx(
     """Test notification formatting for outgoing transactions."""
     monitored_address_val = "0x123"  # This is the address we are monitoring
     # Create an outgoing transaction
-    outgoing_tx = {
-        "hash": "0x789",
-        "from": monitored_address_val,  # Monitored address is the sender
-        "to": "0xdef",  # Recipient
-        "value": "1000000",
-        "timeStamp": "1620000000",
-        # "monitored_address": monitored_address_val, # This key in tx is just for test data convenience
-    }
+    outgoing_tx = _tx(
+        tx_hash="0x789",
+        from_address=monitored_address_val,
+        to_address="0xdef",
+    )
 
     # Test with an outgoing transaction
     await notifier.send_token_notification(
@@ -203,20 +169,18 @@ async def test_send_token_notification_mixed_tx(
     monitored_address_val = "0x123"
 
     # Create both incoming and outgoing transactions
-    incoming_tx = {
-        "hash": "0xabc",
-        "from": "0xsender",
-        "to": monitored_address_val,  # Monitored address is recipient
-        "value": "1000000",
-        "timeStamp": "1620000000",
-    }
-    outgoing_tx = {
-        "hash": "0xdef",
-        "from": monitored_address_val,  # Monitored address is sender
-        "to": "0xrecipient",
-        "value": "2000000",
-        "timeStamp": "1620000001",
-    }
+    incoming_tx = _tx(
+        tx_hash="0xabc",
+        from_address="0xsender",
+        to_address=monitored_address_val,
+    )
+    outgoing_tx = _tx(
+        tx_hash="0xdef",
+        from_address=monitored_address_val,
+        to_address="0xrecipient",
+        value_raw="2000000",
+        timestamp=1620000001,
+    )
 
     # Test with both transaction types
     await notifier.send_token_notification(
@@ -249,13 +213,11 @@ async def test_send_token_notification_self_transfer(
 ):
     """Test notification formatting for self-transfers (same address as sender and receiver)."""
     monitored_address_val = "0x123"
-    self_tx = {
-        "hash": "0x789",
-        "from": monitored_address_val,
-        "to": monitored_address_val,  # Same as from address
-        "value": "1000000",
-        "timeStamp": "1620000000",
-    }
+    self_tx = _tx(
+        tx_hash="0x789",
+        from_address=monitored_address_val,
+        to_address=monitored_address_val,
+    )
 
     await notifier.send_token_notification(
         USER1, self_tx, "USDT", monitored_address_val
@@ -275,13 +237,12 @@ async def test_send_token_notification_zero_value(
 ):
     """Test notification formatting for zero-value transfers."""
     monitored_address_val = "0x123"  # Monitored address is recipient
-    zero_tx = {
-        "hash": "0x789",
-        "from": "0xsender",
-        "to": monitored_address_val,
-        "value": "0",
-        "timeStamp": "1620000000",
-    }
+    zero_tx = _tx(
+        tx_hash="0x789",
+        from_address="0xsender",
+        to_address=monitored_address_val,
+        value_raw="0",
+    )
 
     await notifier.send_token_notification(
         USER1, zero_tx, "USDT", monitored_address_val
@@ -300,13 +261,12 @@ async def test_send_token_notification_large_value(
 ):
     """Test notification formatting for large value transfers."""
     monitored_address_val = "0x123"  # Monitored address is recipient
-    large_tx = {
-        "hash": "0x789",
-        "from": "0xsender",
-        "to": monitored_address_val,
-        "value": "1000000000000",  # 1 million USDT
-        "timeStamp": "1620000000",
-    }
+    large_tx = _tx(
+        tx_hash="0x789",
+        from_address="0xsender",
+        to_address=monitored_address_val,
+        value_raw="1000000000000",
+    )
 
     await notifier.send_token_notification(
         USER1, large_tx, "USDT", monitored_address_val
@@ -322,8 +282,8 @@ async def test_send_token_notification_spam_short_notice(
     notifier: NotificationService, mock_telegram_bot
 ):
     """Test that spam transactions send a short notice instead of full details."""
-    monitored_address_val = TX1_INCOMING_USDT["to"]
-    spam_tx = TX1_INCOMING_USDT.copy()
+    monitored_address_val = TX1_INCOMING_USDT.to_address
+    spam_tx = TX1_INCOMING_USDT
 
     # Create a suspicious risk analysis
     risk_analysis = RiskAnalysis(
@@ -354,31 +314,6 @@ async def test_send_token_notification_spam_short_notice(
 
 
 # --- Tests for Edge Cases and Error Handling ---
-
-
-async def test_send_token_notification_empty_tx(
-    notifier: NotificationService, mock_telegram_bot, caplog
-):
-    """Test that empty transaction data is handled gracefully."""
-    with caplog.at_level(logging.DEBUG):
-        await notifier.send_token_notification(
-            USER1, {}, "USDT", ADDR1
-        )
-
-    mock_telegram_bot.send_message.assert_not_called()
-    assert "Empty tx data" in caplog.text
-
-
-async def test_send_token_notification_none_tx(
-    notifier: NotificationService, mock_telegram_bot, caplog
-):
-    """Test that None transaction is handled gracefully."""
-    with caplog.at_level(logging.WARNING):
-        await notifier.send_token_notification(
-            USER1, None, "USDT", ADDR1  # type: ignore[arg-type]
-        )
-
-    mock_telegram_bot.send_message.assert_not_called()
 
 
 async def test_send_token_notification_invalid_user_id(
@@ -523,13 +458,7 @@ async def test_send_notification_case_insensitive_address_comparison(
     """Test that address comparisons are case-insensitive."""
     # Use uppercase in monitored address, lowercase in tx
     monitored_upper = "0x1234567890123456789012345678901234567890".upper()
-    tx = {
-        "hash": "0x123",
-        "from": "0xsender",
-        "to": monitored_upper.lower(),  # lowercase in tx
-        "value": "1000000",
-        "timeStamp": "1620000000",
-    }
+    tx = _tx(from_address="0xsender", to_address=monitored_upper.lower())
 
     await notifier.send_token_notification(
         USER1, tx, "USDT", monitored_upper  # uppercase

@@ -13,6 +13,21 @@ from usdt_monitor_bot.etherscan import (
     EtherscanRateLimitError,
 )
 
+
+def _raw_tx(i: int = 0, **overrides) -> dict:
+    """Minimal Etherscan tokentx row that survives parsing."""
+    row = {
+        "blockNumber": str(1000 + i),
+        "timeStamp": "1678886400",
+        "hash": f"0x{i}",
+        "from": "0xabc",
+        "to": "0xdef",
+        "value": "1000000",
+    }
+    row.update(overrides)
+    return row
+
+
 # Test data
 ADDR1 = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 BLOCK_START = 1000
@@ -113,7 +128,7 @@ async def test_get_token_transactions_success(
         return_value={
             "status": "1",
             "message": "OK",
-            "result": [{"hash": "0x123", "from": "0xabc", "to": "0xdef"}],
+            "result": [_raw_tx(0, hash="0x123", **{"from": "0xabc", "to": "0xdef"})],
         }
     )
 
@@ -122,10 +137,10 @@ async def test_get_token_transactions_success(
     start_block = 0
 
     result = await client.get_token_transactions(contract_address, address, start_block)
-    assert len(result) == 1
-    assert result[0]["hash"] == "0x123"
-    assert result[0]["from"] == "0xabc"
-    assert result[0]["to"] == "0xdef"
+    assert len(result.transfers) == 1
+    assert result.transfers[0].tx_hash == "0x123"
+    assert result.transfers[0].from_address == "0xabc"
+    assert result.transfers[0].to_address == "0xdef"
     assert mock_session_get.call_count == 1
 
 
@@ -147,8 +162,57 @@ async def test_get_token_transactions_empty(
     start_block = 0
 
     result = await client.get_token_transactions(contract_address, address, start_block)
-    assert len(result) == 0
+    assert result.transfers == []
     assert mock_session_get.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"status": "1", "message": "OK"},
+        {"status": "1", "message": "OK", "result": None},
+        {"status": "1", "message": "OK", "result": {"data": []}},
+    ],
+)
+async def test_get_token_transactions_missing_result_list_raises(
+    etherscan_client_with_mocked_session, mock_aiohttp_session, body
+):
+    """status=1 without a result list is a provider failure, not an empty page."""
+    client = etherscan_client_with_mocked_session
+    mock_response = mock_aiohttp_session.get.return_value.__aenter__.return_value
+    mock_response.status = 200
+    mock_response.json = AsyncMock(return_value=body)
+
+    with pytest.raises(EtherscanError, match="result was not a list"):
+        await client.get_token_transactions("0xusdt", "0xabc", 0)
+    assert mock_aiohttp_session.get.call_count == 1
+
+
+async def test_get_token_transactions_missing_result_on_later_page_raises(
+    etherscan_client_with_mocked_session, mock_aiohttp_session
+):
+    """A later page with no result list must not return the earlier page as complete."""
+    client = etherscan_client_with_mocked_session
+    page_size = client._TOKEN_TX_PAGE_SIZE
+    full_page = [_raw_tx(i) for i in range(page_size)]
+
+    response1_ctx = AsyncMock()
+    response1 = AsyncMock(status=200)
+    response1.json = AsyncMock(
+        return_value={"status": "1", "message": "OK", "result": full_page}
+    )
+    response1_ctx.__aenter__.return_value = response1
+
+    response2_ctx = AsyncMock()
+    response2 = AsyncMock(status=200)
+    response2.json = AsyncMock(return_value={"status": "1", "message": "OK"})
+    response2_ctx.__aenter__.return_value = response2
+
+    mock_aiohttp_session.get.side_effect = [response1_ctx, response2_ctx]
+
+    with pytest.raises(EtherscanError, match="result was not a list"):
+        await client.get_token_transactions("0xcontract", "0xaddress", 0)
+    assert mock_aiohttp_session.get.call_count == 2
 
 
 async def test_get_token_transactions_rate_limit_eventually_fails(
@@ -339,7 +403,7 @@ async def test_retry_success_on_third_attempt_rate_limit(
     response3_ctx_manager = AsyncMock()
     response3 = AsyncMock(status=200)
     response3.json = AsyncMock(
-        return_value={"status": "1", "message": "OK", "result": [{"tx_id": "success"}]}
+        return_value={"status": "1", "message": "OK", "result": [_raw_tx(1, hash="0xsuccess")]}
     )
     response3_ctx_manager.__aenter__.return_value = response3
 
@@ -352,8 +416,8 @@ async def test_retry_success_on_third_attempt_rate_limit(
     result = await client.get_token_transactions("contract", "address", 0)
 
     assert mock_session_get.call_count == 3
-    assert len(result) == 1
-    assert result[0]["tx_id"] == "success"
+    assert len(result.transfers) == 1
+    assert result.transfers[0].tx_hash == "0xsuccess"
 
 
 async def test_retry_success_on_client_error(
@@ -370,7 +434,7 @@ async def test_retry_success_on_client_error(
         return_value={
             "status": "1",
             "message": "OK",
-            "result": [{"tx_id": "net_success"}],
+            "result": [_raw_tx(2, hash="0xnet")],
         }
     )
     response_success_ctx_manager.__aenter__.return_value = response_success
@@ -384,8 +448,8 @@ async def test_retry_success_on_client_error(
     result = await client.get_token_transactions("contract", "address", 0)
 
     assert mock_session_get.call_count == 3
-    assert len(result) == 1
-    assert result[0]["tx_id"] == "net_success"
+    assert len(result.transfers) == 1
+    assert result.transfers[0].tx_hash == "0xnet"
 
 
 async def test_get_latest_block_number_rate_limit_in_result(
@@ -817,13 +881,13 @@ async def test_get_token_transactions_single_page(
         return_value={
             "status": "1",
             "message": "OK",
-            "result": [{"hash": f"0x{i}"} for i in range(5)],
+            "result": [_raw_tx(i) for i in range(5)],
         }
     )
 
     result = await client.get_token_transactions("0xcontract", "0xaddress", 0)
 
-    assert len(result) == 5
+    assert len(result.transfers) == 5
     assert mock_session_get.call_count == 1
 
 
@@ -834,8 +898,8 @@ async def test_get_token_transactions_paginates_multiple_pages(
     client = etherscan_client_with_mocked_session
     page_size = client._TOKEN_TX_PAGE_SIZE
 
-    full_page = [{"hash": f"0x{i}"} for i in range(page_size)]
-    partial_page = [{"hash": f"0xlast{i}"} for i in range(3)]
+    full_page = [_raw_tx(i) for i in range(page_size)]
+    partial_page = [_raw_tx(page_size + i, hash=f"0xlast{i}") for i in range(3)]
 
     # page 1: full page → trigger pagination; page 2: partial → stop
     response1_ctx = AsyncMock()
@@ -856,7 +920,7 @@ async def test_get_token_transactions_paginates_multiple_pages(
 
     result = await client.get_token_transactions("0xcontract", "0xaddress", 0)
 
-    assert len(result) == page_size + 3
+    assert len(result.transfers) == page_size + 3
     assert mock_aiohttp_session.get.call_count == 2
     calls = mock_aiohttp_session.get.call_args_list
     assert calls[0].kwargs["params"]["page"] == 1
@@ -870,7 +934,7 @@ async def test_get_token_transactions_no_transactions_found_on_second_page(
     client = etherscan_client_with_mocked_session
     page_size = client._TOKEN_TX_PAGE_SIZE
 
-    full_page = [{"hash": f"0x{i}"} for i in range(page_size)]
+    full_page = [_raw_tx(i) for i in range(page_size)]
 
     response1_ctx = AsyncMock()
     response1 = AsyncMock(status=200)
@@ -890,7 +954,7 @@ async def test_get_token_transactions_no_transactions_found_on_second_page(
 
     result = await client.get_token_transactions("0xcontract", "0xaddress", 0)
 
-    assert len(result) == page_size
+    assert len(result.transfers) == page_size
     assert mock_aiohttp_session.get.call_count == 2
     calls = mock_aiohttp_session.get.call_args_list
     assert calls[0].kwargs["params"]["page"] == 1
