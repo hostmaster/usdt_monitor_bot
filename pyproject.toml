@@ -44,7 +44,7 @@ test = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
     "pytest-mock==3.17.0",
-    "pytest-xdist==3.8.0",  # Parallel test execution
+    "pytest-xdist==3.9.0",  # Parallel test execution
 ]
 dev = [
     "ruff==0.17.7",           # Linter (optional)
