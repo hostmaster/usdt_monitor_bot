@@ -1,0 +1,11 @@
+# Match the existing deployment in ~/tracker so Compose reuses its data volume.
+name: tracker
+compose_files:
+  - docker-compose.yml
+environment:
+  PULL_POLICY: always
+env_files:
+  - secrets.enc.env
+  - release.env
+timeout: 10m
+remove_orphans: false

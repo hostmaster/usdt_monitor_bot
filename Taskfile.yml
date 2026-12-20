@@ -20,13 +20,6 @@ tasks:
     cmds:
       - echo "{{.CR_PAT}}" | docker login ghcr.io -u hostmaster --password-stdin
 
-  tag-stable:
-    desc: Tag and push image as stable
-    deps: [build, login]
-    cmds:
-      - docker tag {{.IMAGE}}:{{.TAG}} {{.IMAGE}}:stable
-      - docker push {{.IMAGE}}:stable
-
   push:
     desc: Push SHA-tagged image to GitHub Container Registry (requires CR_PAT env var)
     deps: [build, login]
@@ -41,20 +34,8 @@ tasks:
   run:
     desc: Run Docker container
     cmds:
-      - PYTHON_VERSION={{.PYTHON_VERSION}} docker compose up --build
-
-  deploy:
-    desc: Build, push, tag stable, and sync to server
-    cmds:
-      - task: push
-      - task: tag-stable
-      - task: sync
-
-  sync:
-    desc: Sync config files to server (requires TARGET_HOST env var)
-    cmds:
-      - rsync -va -z .env $TARGET_HOST:tracker/
-      - rsync -va -z docker-compose.prod.yml $TARGET_HOST:tracker/compose.yaml
+      - docker build --build-arg PYTHON_VERSION={{.PYTHON_VERSION}} -t {{.IMAGE}}:local .
+      - docker compose up
 
   test:
     desc: Run tests

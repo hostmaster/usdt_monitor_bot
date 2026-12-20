@@ -31,16 +31,17 @@ Replace the placeholder values with your actual API keys. Blockscout is used as 
 
 ### Option 1: Using Docker Compose (Recommended)
 
-1. Build and start the container:
+1. Use Docker Compose 2.24 or newer. Run `task run` in the foreground or build and start in the background:
 
 ```bash
-PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" docker compose up -d
+docker build --build-arg PYTHON_VERSION="$(cat .python-version)" -t ghcr.io/hostmaster/usdt_monitor_bot:local .
+docker compose up -d
 ```
 
 This will:
 
 - Build the Docker image using the Dockerfile
-- Create a container named `usdt_monitor_bot`
+- Create the `telegram-bot` service
 - Start the bot in the background
 - Mount the data volume to persist the database
 
@@ -88,7 +89,49 @@ docker stop usdt_monitor_bot
 docker rm usdt_monitor_bot
 ```
 
-## Updating the Bot
+### Option 3: Doco-CD with SOPS
+
+On deployment-related pushes to main, GitHub Actions publishes the GHCR
+image with tag `v1.<workflow run number>.<attempt>`. It then pushes the
+matching Git tag on the source commit and updates the generated `deploy`
+branch atomically. That branch contains `release.env`, which pins the
+image in `docker-compose.yml`. Allow Actions to write packages,
+release tags and the deploy branch. Keep manual changes on main.
+
+1. The repository contains [SOPS](https://doco.cd/latest/Advanced/Encryption/)
+   ciphertext in `secrets.enc.env` and the public age recipient in
+   `.sops.yaml`. To rotate credentials from a local bot-only `.env`, run
+
+   ```sh
+   sops encrypt --filename-override secrets.enc.env --input-type dotenv \
+     --output-type dotenv --output secrets.enc.env .env
+   sops decrypt secrets.enc.env >/dev/null
+   git add secrets.enc.env
+   ```
+
+   Keep the private key and plaintext outside Git. Production Compose
+   passes the two required keys and optional Blockscout and Moralis keys.
+2. Mount the matching private key read-only into Doco-CD and set
+   `SOPS_AGE_KEY_FILE=/run/secrets/sops_age_key` to its container path.
+   Give Doco-CD read access to the repository and GHCR image if private.
+3. Before migration, confirm the existing volume is `tracker_usdt_monitor_data`
+   and back it up. Adjust `name` in `.doco-cd.yml` if the old project has
+   another name. Stop the previous bot before cutover to avoid competing
+   Telegram pollers. Keep the data volume.
+4. After the first successful release, append this entry to Doco-CD's
+   [poll configuration](https://doco.cd/latest/Poll-Settings/) and recreate
+   its service to load the settings.
+
+   ```yaml
+   - url: https://github.com/hostmaster/usdt_monitor_bot.git
+     reference: deploy
+     interval: 180
+   ```
+
+Check `docker compose -p tracker ps` for a healthy `telegram-bot` running
+the expected tag. To roll back the code, revert the affected change on main.
+
+## Updating the Bot Manually
 
 To update the bot to a new version:
 
@@ -96,14 +139,14 @@ To update the bot to a new version:
 2. Rebuild the Docker image:
 
 ```bash
-PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" docker compose build
+docker build --build-arg PYTHON_VERSION="$(cat .python-version)" -t ghcr.io/hostmaster/usdt_monitor_bot:local .
 ```
 
 3. Restart the container:
 
 ```bash
 docker compose down
-PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" docker compose up -d
+docker compose up -d
 ```
 
 ## Troubleshooting

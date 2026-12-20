@@ -1,15 +1,15 @@
 services:
   telegram-bot:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      # Patch from .python-version when set. The default matches that pin so
-      # `docker compose build` still names a real image.
-      args:
-        PYTHON_VERSION: ${PYTHON_VERSION:-3.14.10}
-    container_name: usdt_monitor_bot
+    image: ghcr.io/hostmaster/usdt_monitor_bot:${RELEASE_TAG:-local}
+    pull_policy: ${PULL_POLICY:-never}
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Missing Telegram token}
+      ETHERSCAN_API_KEY: ${ETHERSCAN_API_KEY:?Missing Etherscan key}
+      BLOCKSCOUT_API_KEY: ${BLOCKSCOUT_API_KEY:-}
+      MORALIS_API_KEY: ${MORALIS_API_KEY:-}
     volumes:
       - usdt_monitor_data:/app/data
     restart: unless-stopped
@@ -19,6 +19,10 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
-
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
 volumes:
   usdt_monitor_data:

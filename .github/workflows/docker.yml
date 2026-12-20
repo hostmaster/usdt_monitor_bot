@@ -4,6 +4,10 @@ name: Docker Image Build
 on:
   pull_request:
     paths:
+      - ".doco-cd.yml"
+      - "docker-compose.yml"
+      - "secrets.enc.env"
+      - ".dockerignore"
       - "Dockerfile"
       - "pyproject.toml"
       - "uv.lock"
@@ -13,6 +17,10 @@ on:
   push:
     branches: ["main"]
     paths:
+      - ".doco-cd.yml"
+      - "docker-compose.yml"
+      - "secrets.enc.env"
+      - ".dockerignore"
       - "Dockerfile"
       - "pyproject.toml"
       - "uv.lock"
@@ -27,6 +35,7 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
+  RELEASE_TAG: v1.${{ github.run_number }}.${{ github.run_attempt }}
   IMAGE: ${{ github.repository }}
 
 jobs:
@@ -34,11 +43,23 @@ jobs:
     runs-on: ubuntu-latest
 
     permissions:
-      contents: read
+      contents: write
       packages: write
 
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check encrypted deployment inputs
+        if: github.event_name == 'push'
+        run: |
+          for key in TELEGRAM_BOT_TOKEN ETHERSCAN_API_KEY sops_mac; do
+            if ! grep -q "^${key}=ENC\[" secrets.enc.env; then
+              echo "::error::Missing SOPS-encrypted $key in secrets.enc.env"
+              exit 1
+            fi
+          done
 
       - name: Log in to the Container registry
         if: github.event_name == 'push'
@@ -54,6 +75,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE }}
           tags: |
+            type=raw,value=${{ env.RELEASE_TAG }}
             type=sha,prefix=,format=short
 
       - name: Read Python version
@@ -74,3 +96,23 @@ jobs:
           cache-to: type=gha,mode=max
           labels: ${{ steps.meta.outputs.labels }}
           tags: ${{ steps.meta.outputs.tags }}
+
+      - name: Tag source and publish deployment after image push
+        if: github.event_name == 'push'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin "+refs/heads/*:refs/remotes/origin/*"
+          parents=(-p "$GITHUB_SHA")
+          if git rev-parse --verify --quiet origin/deploy >/dev/null; then
+            if ! git merge-base --is-ancestor origin/deploy^1 "$GITHUB_SHA"; then
+              echo "Refusing to deploy an older source revision" >&2
+              exit 1
+            fi
+            parents+=(-p origin/deploy)
+          fi
+          printf 'RELEASE_TAG=%s\n' "$RELEASE_TAG" > release.env
+          git add release.env
+          deployment=$(git commit-tree "$(git write-tree)" "${parents[@]}" -m "Deploy $RELEASE_TAG")
+          git tag "$RELEASE_TAG" "$GITHUB_SHA"
+          git push --atomic origin "refs/tags/$RELEASE_TAG" "$deployment:refs/heads/deploy"
