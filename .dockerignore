@@ -22,6 +22,7 @@ __pycache__/
 
 # Local secrets file (if using .env)
 .env
+secrets.enc.env
 
 # IDE / OS specific files
 .idea/
