@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - ".doco-cd.yml"
-      - "docker-compose.prod.yml"
+      - "docker-compose.yml"
       - "secrets.enc.env"
       - ".dockerignore"
       - "Dockerfile"
@@ -18,7 +18,7 @@ on:
     branches: ["main"]
     paths:
       - ".doco-cd.yml"
-      - "docker-compose.prod.yml"
+      - "docker-compose.yml"
       - "secrets.enc.env"
       - ".dockerignore"
       - "Dockerfile"

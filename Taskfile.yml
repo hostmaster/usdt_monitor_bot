@@ -34,7 +34,8 @@ tasks:
   run:
     desc: Run Docker container
     cmds:
-      - PYTHON_VERSION={{.PYTHON_VERSION}} docker compose up --build
+      - docker build --build-arg PYTHON_VERSION={{.PYTHON_VERSION}} -t {{.IMAGE}}:local .
+      - docker compose up
 
   test:
     desc: Run tests

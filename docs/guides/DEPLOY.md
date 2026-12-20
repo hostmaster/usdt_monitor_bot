@@ -31,16 +31,17 @@ Replace the placeholder values with your actual API keys. Blockscout is used as 
 
 ### Option 1: Using Docker Compose (Recommended)
 
-1. Build and start the container:
+1. Use Docker Compose 2.24 or newer. Run `task run` in the foreground or build and start in the background:
 
 ```bash
-PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" docker compose up -d
+docker build --build-arg PYTHON_VERSION="$(cat .python-version)" -t ghcr.io/hostmaster/usdt_monitor_bot:local .
+docker compose up -d
 ```
 
 This will:
 
 - Build the Docker image using the Dockerfile
-- Create a container named `usdt_monitor_bot`
+- Create the `telegram-bot` service
 - Start the bot in the background
 - Mount the data volume to persist the database
 
@@ -94,7 +95,7 @@ On deployment-related pushes to main, GitHub Actions publishes the GHCR
 image with tag `v1.<workflow run number>.<attempt>`. It then pushes the
 matching Git tag on the source commit and updates the generated `deploy`
 branch atomically. That branch contains `release.env`, which pins the
-image in `docker-compose.prod.yml`. Allow Actions to write packages,
+image in `docker-compose.yml`. Allow Actions to write packages,
 release tags and the deploy branch. Keep manual changes on main.
 
 1. The repository contains [SOPS](https://doco.cd/latest/Advanced/Encryption/)
@@ -138,14 +139,14 @@ To update the bot to a new version:
 2. Rebuild the Docker image:
 
 ```bash
-PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" docker compose build
+docker build --build-arg PYTHON_VERSION="$(cat .python-version)" -t ghcr.io/hostmaster/usdt_monitor_bot:local .
 ```
 
 3. Restart the container:
 
 ```bash
 docker compose down
-PYTHON_VERSION="$(tr -d '[:space:]' < .python-version)" docker compose up -d
+docker compose up -d
 ```
 
 ## Troubleshooting
