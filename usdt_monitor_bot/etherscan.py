@@ -48,6 +48,16 @@ class EtherscanRateLimitError(EtherscanError):
     pass
 
 
+def _check_rate_limit(data: dict) -> None:
+    """Etherscan may return HTTP 200 with NOTOK and the limit in result."""
+    for field in ("message", "result"):
+        value = data.get(field)
+        if isinstance(value, str):
+            text = value.lower()
+            if "rate" in text and "limit" in text:
+                raise EtherscanRateLimitError(value)
+
+
 class AdaptiveRateLimiter:
     """Adaptive rate limiter that adjusts delay based on rate limit responses.
 
@@ -83,12 +93,23 @@ class AdaptiveRateLimiter:
         self._success_threshold = success_threshold
         self._recovery_cooldown = recovery_cooldown
         self._consecutive_successes = 0
-        self._last_rate_limit_time = 0.0
+        self._last_rate_limit_time = float("-inf")
         self._lock = asyncio.Lock()
+        self._admission_lock = asyncio.Lock()
+        self._last_start = float("-inf")
 
     async def wait(self) -> None:
-        """Wait for the current delay period before making a request."""
-        await asyncio.sleep(self._current_delay)
+        """Space request starts across all callers without locking network I/O."""
+        async with self._admission_lock:
+            while True:
+                now = time.monotonic()
+                # A response can increase the delay while this caller sleeps.
+                since = max(self._last_start, self._last_rate_limit_time)
+                remaining = self._current_delay - (now - since)
+                if remaining <= 0:
+                    self._last_start = now
+                    return
+                await asyncio.sleep(remaining)
 
     async def on_rate_limit(self) -> None:
         """Called when a rate limit error is encountered. Increases delay."""
@@ -438,12 +459,9 @@ class EtherscanClient:
 
                 # Etherscan API returns status '0' for errors, '1' for success.
                 if data.get("status") != "1":
+                    _check_rate_limit(data)
                     message = data.get("message", "Unknown error")
                     result = data.get("result", "")
-
-                    # Explicitly check for rate limit messages in the response body
-                    if "rate limit" in message.lower():
-                        raise EtherscanRateLimitError(message)
 
                     # "No transactions found" is a normal terminal condition when
                     # paginating: the previous page was exactly full but there are
@@ -527,6 +545,7 @@ class EtherscanClient:
                 data = await response.json()
 
                 if data.get("status") != "1":
+                    _check_rate_limit(data)
                     # Contract might not exist or API error
                     return None
 
@@ -661,6 +680,7 @@ class EtherscanClient:
                     return {}
                 data = await response.json()
                 if data.get("status") != "1":
+                    _check_rate_limit(data)
                     return {}
                 result_list = data.get("result", [])
                 if not isinstance(result_list, list):
@@ -740,6 +760,7 @@ class EtherscanClient:
 
                 data = await response.json()
 
+                _check_rate_limit(data)
                 # Proxy endpoints use JSON-RPC format, not standard Etherscan API format
                 # Check for JSON-RPC error first
                 if "error" in data:
@@ -752,17 +773,9 @@ class EtherscanClient:
                 # Check for result in JSON-RPC format
                 result = data.get("result", "")
                 if result:
-                    # Check if result is an error message (e.g., rate limit)
-                    result_str = str(result)
-                    result_lower = result_str.lower()
-                    if "rate" in result_lower and "limit" in result_lower:
-                        raise EtherscanRateLimitError(
-                            f"Rate limit error in response: {result_str}"
-                        )
-
                     # Validate that result is a hex string
                     if not isinstance(result, str) or not result.startswith("0x"):
-                        logging.debug(f"Invalid block format: {result_str}")
+                        logging.debug(f"Invalid block format: {result}")
                         return None
 
                     # Validate hex string contains only valid hex characters
@@ -770,7 +783,7 @@ class EtherscanClient:
                     if not hex_part or not all(
                         c in "0123456789abcdefABCDEF" for c in hex_part
                     ):
-                        logging.debug(f"Invalid hex in block: {result_str}")
+                        logging.debug(f"Invalid hex in block: {result}")
                         return None
 
                     try:
@@ -781,13 +794,6 @@ class EtherscanClient:
                         logging.debug(f"Latest block: {block_number}")
                         return block_number
                     except (ValueError, TypeError) as e:
-                        result_str = str(result).lower()
-                        if "rate limit" in result_str or (
-                            "rate" in result_str and "limit" in result_str
-                        ):
-                            raise EtherscanRateLimitError(
-                                f"Rate limit: {result}"
-                            ) from e
                         logging.debug(f"Block parse error: {e}")
                         return None
 

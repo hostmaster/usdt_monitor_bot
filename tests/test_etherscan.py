@@ -1,5 +1,6 @@
 # tests/test_etherscan.py
 import asyncio
+from itertools import pairwise
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp  # Import aiohttp
@@ -378,6 +379,23 @@ async def test_get_token_transactions_unexpected_format_no_retry(
     assert mock_session_get.call_count == 1
 
 
+async def test_notok_rate_limit_in_result_retries_with_backoff(
+    etherscan_client_with_mocked_session, mock_aiohttp_session
+):
+    client = etherscan_client_with_mocked_session
+    response = mock_aiohttp_session.get.return_value.__aenter__.return_value
+    response.status = 200
+    response.json = AsyncMock(side_effect=[
+        {"status": "0", "message": "NOTOK", "result": "Max calls per sec rate limit reached (3/sec)"},
+        {"status": "1", "message": "OK", "result": [_raw_tx()]},
+    ])
+    initial = client._rate_limiter.current_delay
+    batch = await client.get_token_transactions("0xcontract", "0xaddress")
+    assert len(batch.transfers) == 1
+    assert mock_aiohttp_session.get.call_count == 2
+    assert client._rate_limiter.current_delay > initial
+
+
 async def test_retry_success_on_third_attempt_rate_limit(
     etherscan_client_with_mocked_session, mock_aiohttp_session
 ):
@@ -546,6 +564,29 @@ async def test_client_session_cleanup(mock_config, mock_aiohttp_session, monkeyp
 # --- AdaptiveRateLimiter ---
 
 
+async def test_concurrent_requests_are_spaced():
+    limiter = AdaptiveRateLimiter(initial_delay=0.03, min_delay=0.03)
+    loop = asyncio.get_running_loop()
+
+    async def request():
+        await limiter.wait()
+        return loop.time()
+
+    starts = sorted(await asyncio.gather(*(request() for _ in range(6))))
+    assert all(b - a >= 0.025 for a, b in pairwise(starts))
+
+
+async def test_pending_request_observes_backoff():
+    limiter = AdaptiveRateLimiter(initial_delay=0.03, min_delay=0.03, backoff_factor=3)
+    await limiter.wait()
+    pending = asyncio.create_task(limiter.wait())
+    await asyncio.sleep(0)
+    await limiter.on_rate_limit()
+    started = asyncio.get_running_loop().time()
+    await pending
+    assert asyncio.get_running_loop().time() - started >= 0.08
+
+
 async def test_rate_limiter_on_rate_limit_increases_delay():
     limiter = AdaptiveRateLimiter(initial_delay=1.0, max_delay=10.0, backoff_factor=2.0)
     await limiter.on_rate_limit()
@@ -597,7 +638,7 @@ async def test_rate_limiter_on_success_reduces_delay_after_threshold_and_cooldow
         initial_delay=2.0, min_delay=0.1, recovery_factor=0.5,
         success_threshold=3, recovery_cooldown=0.0,
     )
-    # Ensure _last_rate_limit_time is in the past (it starts at 0.0)
+    # Ensure _last_rate_limit_time is in the past (it starts at negative infinity)
     for _ in range(3):
         await limiter.on_success()
     assert limiter.current_delay < 2.0
@@ -863,6 +904,7 @@ async def test_get_contract_creation_blocks_api_error_returns_empty(
 
     result = await client.get_contract_creation_blocks(addrs)
     assert result == {addrs[0]: None, addrs[1]: None}
+    assert client._rate_limiter.current_delay > 0.5
 
 
 # --- Pagination tests for get_token_transactions ---
