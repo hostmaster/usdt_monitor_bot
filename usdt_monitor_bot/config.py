@@ -16,6 +16,8 @@ from dotenv import load_dotenv
 # Local
 from usdt_monitor_bot.token_config import TokenConfig, TokenRegistry
 
+DEFAULT_BLOCKSCOUT_URL = "https://api.blockscout.com/1/api"
+
 # Required environment variables
 REQUIRED_ENV_VARS = ("TELEGRAM_BOT_TOKEN", "ETHERSCAN_API_KEY")
 
@@ -82,7 +84,7 @@ class BotConfig:
         contract_creation_cache_size: int = 1_000,  # Max contract addresses to cache creation blocks for
         spam_detector_config: dict | None = None,  # Overrides for SpamDetector thresholds; None means use SpamDetector defaults
         bot_session_connection_limit: int = 10,  # Max concurrent aiohttp connections to Telegram
-        blockscout_base_url: str = "https://eth.blockscout.com/api",
+        blockscout_base_url: str = DEFAULT_BLOCKSCOUT_URL,
         blockscout_enabled: bool = True,
         blockscout_api_key: str | None = None,
         moralis_api_key: str | None = None,
@@ -137,8 +139,11 @@ class BotConfig:
         self.bot_session_connection_limit = bot_session_connection_limit
 
         # Fallback provider settings
-        self.blockscout_base_url = blockscout_base_url
-        self.blockscout_enabled = blockscout_enabled
+        self.blockscout_base_url = blockscout_base_url.rstrip("/")
+        # Hosted Blockscout requires a key. Custom instances can allow anonymous access.
+        self.blockscout_enabled = blockscout_enabled and (
+            bool(blockscout_api_key) or self.blockscout_base_url != DEFAULT_BLOCKSCOUT_URL
+        )
         self.blockscout_api_key = blockscout_api_key
         self.moralis_api_key = moralis_api_key
         self.fallback_failure_threshold = fallback_failure_threshold
@@ -270,7 +275,7 @@ def load_config() -> BotConfig:
 
     # Fallback provider settings
     blockscout_base_url = os.getenv(
-        "BLOCKSCOUT_BASE_URL", "https://eth.blockscout.com/api"
+        "BLOCKSCOUT_BASE_URL", DEFAULT_BLOCKSCOUT_URL
     )
     blockscout_enabled_env = os.getenv("BLOCKSCOUT_ENABLED", "true").lower()
     blockscout_enabled = blockscout_enabled_env not in ("false", "0", "no", "off")

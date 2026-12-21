@@ -29,9 +29,7 @@ class BlockscoutError(ProviderError):
 class BlockscoutClient:
     """Etherscan-compatible client for the Blockscout API.
 
-    Uses the Etherscan-compatible endpoint (module/action style) for
-    get_token_transactions and get_latest_block_number, and the Blockscout
-    REST v2 API for get_contract_creation_block.
+    Uses Blockscout's Ethereum module/action API for all lookups.
 
     No tenacity retries — retries are handled by WithFallback.
     """
@@ -109,9 +107,15 @@ class BlockscoutClient:
                         f"API request failed with status {response.status}"
                     )
                 data = await response.json(content_type=None)
+                if not isinstance(data, dict):
+                    raise BlockscoutError("Invalid token transfer response")
                 if data.get("status") != "1":
                     message = data.get("message", "Unknown error")
-                    if "No transactions found" in message:
+                    if (
+                        data.get("status") == "0"
+                        and message in ("No transactions found", "No token transfers found")
+                        and result_list(data) == []
+                    ):
                         await self._rate_limiter.on_success()
                         return TokenTransferBatch(transfers=[], max_block_seen=0)
                     raise BlockscoutError(f"API error: {message}")
@@ -127,7 +131,7 @@ class BlockscoutClient:
         await self._ensure_session()
         await self._rate_limiter.wait()
 
-        params: dict = {"module": "proxy", "action": "eth_blockNumber"}
+        params: dict = {"module": "block", "action": "eth_block_number"}
         if self._api_key:
             params["apikey"] = self._api_key
         session = self._session
@@ -139,7 +143,7 @@ class BlockscoutClient:
                 if response.status != 200:
                     return None
                 data = await response.json(content_type=None)
-                if "error" in data:
+                if not isinstance(data, dict) or "error" in data:
                     return None
                 result = data.get("result", "")
                 if not isinstance(result, str) or not result.startswith("0x"):
@@ -155,13 +159,7 @@ class BlockscoutClient:
     async def get_contract_creation_blocks(
         self, contract_addresses: list[str]
     ) -> dict[str, int | None]:
-        """Bulk variant — no native batch endpoint on Blockscout v2 REST.
-
-        Blockscout's ``GET /api/v2/addresses/{address}`` takes the address in
-        the URL path and has no filter-by-list variant, so we fall back to
-        the default loop implementation. Expected to be a cold path because
-        Blockscout is a fallback provider.
-        """
+        """Isolate failures to the individual contract being queried."""
         return await default_get_contract_creation_blocks(self, contract_addresses)
 
     async def get_contract_creation_block(
@@ -170,24 +168,32 @@ class BlockscoutClient:
         await self._ensure_session()
         await self._rate_limiter.wait()
 
-        # Blockscout REST v2 endpoint: GET /api/v2/addresses/{address}
-        url = f"{self._base_url}/v2/addresses/{contract_address}"
-        v2_params: dict = {}
+        params = {
+            "module": "contract",
+            "action": "getcontractcreation",
+            "contractaddresses": contract_address,
+        }
         if self._api_key:
-            v2_params["apikey"] = self._api_key
+            params["apikey"] = self._api_key
         session = self._session
         if session is None:
             raise RuntimeError("HTTP session not initialized")
 
         try:
-            async with session.get(url, params=v2_params or None) as response:
+            async with session.get(self._base_url, params=params) as response:
                 if response.status != 200:
                     return None
                 data = await response.json(content_type=None)
-                block_number = data.get("creation_block_number")
-                if block_number is None:
+                rows = result_list(data)
+                if not rows or data.get("status") != "1":
                     return None
-                parsed = int(block_number)
+                row = rows[0]
+                if not isinstance(row, dict):
+                    return None
+                address = row.get("contractAddress")
+                if not isinstance(address, str) or address.lower() != contract_address.lower():
+                    return None
+                parsed = int(row["blockNumber"])
                 if not (0 < parsed <= MAX_VALID_BLOCK_NUMBER):
                     return None
                 await self._rate_limiter.on_success()

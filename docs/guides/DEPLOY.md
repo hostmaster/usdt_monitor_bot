@@ -18,11 +18,11 @@ This guide provides detailed instructions for deploying the USDT Monitor Bot usi
 TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
 ETHERSCAN_API_KEY=your_etherscan_api_key_here
 
-# Optional: Blockscout fallback (enabled by default, no key required)
+# Optional: Blockscout fallback (get a key at https://dev.blockscout.com/)
 # BLOCKSCOUT_API_KEY=your_blockscout_api_key_here
 ```
 
-Replace the placeholder values with your actual API keys. Blockscout is used as a fallback automatically if Etherscan is unavailable.
+Replace the placeholder values with your actual API keys. Set `BLOCKSCOUT_API_KEY` to enable the [hosted Blockscout API](https://docs.blockscout.com/devs/blockscout-api-responses-and-routes) on Ethereum mainnet.
 
 ## Docker Deployment
 
@@ -160,12 +160,12 @@ Then restart the container. A new database will be created automatically.
 
 ### API Rate Limits
 
-The bot uses Etherscan as its primary data source. If Etherscan is rate-limited or unavailable, it automatically fails over to Blockscout (enabled by default). A circuit breaker prevents repeated calls to a failing provider. It retries after 300 seconds by default (`FALLBACK_COOLDOWN_SECONDS`).
+The bot uses Etherscan as its primary data source. If Etherscan is rate-limited or unavailable, it automatically fails over to Blockscout when configured. A circuit breaker prevents repeated calls to a failing provider. It retries after 300 seconds by default (`FALLBACK_COOLDOWN_SECONDS`).
 
 If you are consistently hitting Etherscan rate limits, consider:
 - Increasing `ETHERSCAN_REQUEST_DELAY` (default `0.5s`)
 - Upgrading your Etherscan plan
-- Setting `BLOCKSCOUT_API_KEY` for higher Blockscout rate limits
+- Setting `BLOCKSCOUT_API_KEY` to enable the hosted fallback
 
 ### Container Logs
 

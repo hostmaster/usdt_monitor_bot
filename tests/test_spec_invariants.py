@@ -32,8 +32,8 @@ def test_required_env_and_botconfig_defaults():
     assert cfg.max_transactions_per_check == 10
     assert cfg.verbose_logging is False
     assert cfg.spam_detection_debug is False
-    assert cfg.blockscout_enabled is True
-    assert cfg.blockscout_base_url == "https://eth.blockscout.com/api"
+    assert cfg.blockscout_enabled is False
+    assert cfg.blockscout_base_url == "https://api.blockscout.com/1/api"
     assert cfg.blockscout_api_key is None
     assert cfg.moralis_api_key is None
     assert cfg.fallback_failure_threshold == 3
@@ -49,6 +49,24 @@ def test_required_env_and_botconfig_defaults():
     assert usdt.contract_address == "0xdAC17F958D2ee523a2206206994597C13D831ec7"
     assert usdc is not None and usdc.decimals == 6
     assert usdc.contract_address == "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+
+
+def test_blockscout_auth_and_custom_endpoint(monkeypatch):
+    monkeypatch.setattr("usdt_monitor_bot.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("ETHERSCAN_API_KEY", "k")
+    for key in ("BLOCKSCOUT_API_KEY", "BLOCKSCOUT_BASE_URL", "BLOCKSCOUT_ENABLED"):
+        monkeypatch.delenv(key, raising=False)
+
+    assert not load_config().blockscout_enabled
+    monkeypatch.setenv("BLOCKSCOUT_BASE_URL", "https://example.org/api")
+    assert load_config().blockscout_enabled
+    monkeypatch.delenv("BLOCKSCOUT_BASE_URL")
+    monkeypatch.setenv("BLOCKSCOUT_API_KEY", "token")
+    assert load_config().blockscout_enabled
+    assert load_config().blockscout_base_url == "https://api.blockscout.com/1/api"
+    monkeypatch.setenv("BLOCKSCOUT_ENABLED", "false")
+    assert not load_config().blockscout_enabled
 
 
 def test_legacy_moralis_key_does_not_enable_provider(monkeypatch):

@@ -72,7 +72,7 @@ usdt_monitor_bot/
 - Docker and Docker Compose (for containerized deployment)
 - Telegram Bot Token (from [@BotFather](https://t.me/BotFather))
 - Etherscan API Key (from [Etherscan](https://etherscan.io/apis))
-- Blockscout API Key (optional, from [Blockscout](https://blockscout.com)) — enables higher rate limits on the Blockscout fallback
+- Optional [Blockscout API key](https://dev.blockscout.com/) for the hosted Ethereum fallback
 
 ## Dependencies
 
@@ -100,9 +100,9 @@ usdt_monitor_bot/
 
 ### Fallback Providers
 
-- `BLOCKSCOUT_ENABLED` - Enable/disable Blockscout fallback. Default: `true`
-- `BLOCKSCOUT_BASE_URL` - Custom Blockscout API base URL. Default: `https://eth.blockscout.com/api`
-- `BLOCKSCOUT_API_KEY` - Blockscout API key for higher rate limits. Default: _(none)_
+- `BLOCKSCOUT_ENABLED` - Set to `false` to disable the configured fallback.
+- `BLOCKSCOUT_BASE_URL` - Custom Blockscout API base URL. Default: `https://api.blockscout.com/1/api`
+- `BLOCKSCOUT_API_KEY` - Required for the hosted fallback. Custom instances may allow anonymous access.
 - `FALLBACK_FAILURE_THRESHOLD` - Consecutive provider failures before circuit opens. Default: `3`
 - `FALLBACK_COOLDOWN_SECONDS` - Seconds before a tripped circuit is re-attempted. Default: `300`
 

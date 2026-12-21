@@ -61,8 +61,7 @@ async def default_get_contract_creation_blocks(
 ) -> dict[str, int | None]:
     """Fallback implementation for providers without a native batch endpoint.
 
-    Loops ``get_contract_creation_block`` per address. Used by Blockscout and
-    Moralis clients, whose upstream APIs only accept a single address per call.
+    Loops ``get_contract_creation_block`` per address.
     Exceptions from individual lookups are swallowed and recorded as ``None``,
     mirroring the existing per-address error handling.
     """

@@ -15,7 +15,7 @@ ADDRESS = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 @pytest.fixture
 def mock_config():
     config = MagicMock()
-    config.blockscout_base_url = "https://eth.blockscout.com/api"
+    config.blockscout_base_url = "https://api.blockscout.com/1/api"
     config.blockscout_api_key = None
     return config
 
@@ -47,9 +47,10 @@ async def test_get_token_transactions_success(mock_config, monkeypatch):
     assert result.transfers[0].value_raw == "1000000"
 
 
-async def test_get_token_transactions_empty(mock_config):
+@pytest.mark.parametrize("message", ["No transactions found", "No token transfers found"])
+async def test_get_token_transactions_empty(mock_config, message):
     mock_session = make_json_session_mock(
-        {"status": "0", "message": "No transactions found", "result": []}
+        {"status": "0", "message": message, "result": []}
     )
     client = BlockscoutClient(mock_config)
     client._session = mock_session
@@ -130,6 +131,9 @@ async def test_get_latest_block_number_success(mock_config):
 
     result = await client.get_latest_block_number()
     assert result == 0x1234567
+    assert mock_session.get.call_args.kwargs["params"] == {
+        "module": "block", "action": "eth_block_number"
+    }
 
 
 async def test_get_latest_block_number_returns_none_on_error_status(mock_config):
@@ -154,12 +158,29 @@ async def test_get_latest_block_number_returns_none_on_rpc_error(mock_config):
 
 
 async def test_get_contract_creation_block_success(mock_config):
-    mock_session = make_json_session_mock({"creation_block_number": 12345678})
+    mock_session = make_json_session_mock({
+        "status": "1",
+        "result": [{"contractAddress": CONTRACT, "blockNumber": "12345678"}],
+    })
     client = BlockscoutClient(mock_config)
     client._session = mock_session
 
     result = await client.get_contract_creation_block(CONTRACT)
     assert result == 12345678
+    assert mock_session.get.call_args.args[0] == mock_config.blockscout_base_url
+    assert mock_session.get.call_args.kwargs["params"] == {
+        "module": "contract", "action": "getcontractcreation", "contractaddresses": CONTRACT
+    }
+
+
+@pytest.mark.parametrize("rows", [
+    [], [None], [{"contractAddress": ADDRESS, "blockNumber": "12"}],
+    [{"contractAddress": CONTRACT, "blockNumber": "-1"}],
+])
+async def test_reject_invalid_contract_creation_results(mock_config, rows):
+    client = BlockscoutClient(mock_config)
+    client._session = make_json_session_mock({"status": "1", "result": rows})
+    assert await client.get_contract_creation_block(CONTRACT) is None
 
 
 async def test_get_contract_creation_block_missing_field(mock_config):
@@ -184,7 +205,7 @@ async def test_get_contract_creation_block_non_200(mock_config):
 
 
 async def test_get_contract_creation_blocks_loops_single_address(mock_config):
-    """Blockscout has no native batch endpoint; the bulk method must loop.
+    """The bulk method isolates individual address lookups.
 
     Verifies that ``get_contract_creation_blocks`` invokes the single-address
     method once per input and merges the results into a dict keyed by
@@ -278,7 +299,10 @@ async def test_api_key_included_in_latest_block_params(mock_config):
 
 async def test_api_key_included_in_contract_creation_params(mock_config):
     mock_config.blockscout_api_key = "mykey123"
-    mock_session = make_json_session_mock({"creation_block_number": 12345678})
+    mock_session = make_json_session_mock({
+        "status": "1",
+        "result": [{"contractAddress": CONTRACT, "blockNumber": "12345678"}],
+    })
     client = BlockscoutClient(mock_config)
     client._session = mock_session
 
