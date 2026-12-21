@@ -28,7 +28,6 @@ from usdt_monitor_bot.database import DatabaseManager
 from usdt_monitor_bot.etherscan import EtherscanClient
 from usdt_monitor_bot.handlers import register_handlers
 from usdt_monitor_bot.middleware import UserRateLimitMiddleware
-from usdt_monitor_bot.moralis import MoralisClient
 from usdt_monitor_bot.notifier import NotificationService
 from usdt_monitor_bot.spam_detector import SpamDetector, enable_spam_detector_debugging
 
@@ -111,8 +110,6 @@ async def main() -> None:
     fallbacks = []
     if config.blockscout_enabled:
         fallbacks.append(BlockscoutClient(config=config))
-    if config.moralis_api_key:
-        fallbacks.append(MoralisClient(config=config))
     blockchain_client = WithFallback(
         primary=etherscan_client,
         fallbacks=fallbacks,

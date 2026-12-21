@@ -20,12 +20,9 @@ ETHERSCAN_API_KEY=your_etherscan_api_key_here
 
 # Optional: Blockscout fallback (enabled by default, no key required)
 # BLOCKSCOUT_API_KEY=your_blockscout_api_key_here
-
-# Optional: Moralis fallback (disabled unless key is set)
-# MORALIS_API_KEY=your_moralis_api_key_here
 ```
 
-Replace the placeholder values with your actual API keys. Blockscout is used as a fallback automatically if Etherscan is unavailable. Moralis is only enabled when `MORALIS_API_KEY` is set.
+Replace the placeholder values with your actual API keys. Blockscout is used as a fallback automatically if Etherscan is unavailable.
 
 ## Docker Deployment
 
@@ -110,7 +107,7 @@ release tags and the deploy branch. Keep manual changes on main.
    ```
 
    Keep the private key and plaintext outside Git. Production Compose
-   passes the two required keys and optional Blockscout and Moralis keys.
+   passes the two required keys and the optional Blockscout key.
 2. Mount the matching private key read-only into Doco-CD and set
    `SOPS_AGE_KEY_FILE=/run/secrets/sops_age_key` to its container path.
    Give Doco-CD read access to the repository and GHCR image if private.
@@ -163,13 +160,12 @@ Then restart the container. A new database will be created automatically.
 
 ### API Rate Limits
 
-The bot uses Etherscan as its primary data source. If Etherscan is rate-limited or unavailable, it automatically fails over to Blockscout (enabled by default) and then Moralis (if `MORALIS_API_KEY` is set). A circuit breaker prevents repeated calls to a failing provider; it reopens after 300 seconds by default (`FALLBACK_COOLDOWN_SECONDS`).
+The bot uses Etherscan as its primary data source. If Etherscan is rate-limited or unavailable, it automatically fails over to Blockscout (enabled by default). A circuit breaker prevents repeated calls to a failing provider. It retries after 300 seconds by default (`FALLBACK_COOLDOWN_SECONDS`).
 
 If you are consistently hitting Etherscan rate limits, consider:
 - Increasing `ETHERSCAN_REQUEST_DELAY` (default `0.5s`)
 - Upgrading your Etherscan plan
 - Setting `BLOCKSCOUT_API_KEY` for higher Blockscout rate limits
-- Setting `MORALIS_API_KEY` to add Moralis as an additional fallback
 
 ### Container Logs
 

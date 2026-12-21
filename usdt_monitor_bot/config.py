@@ -275,7 +275,6 @@ def load_config() -> BotConfig:
     blockscout_enabled_env = os.getenv("BLOCKSCOUT_ENABLED", "true").lower()
     blockscout_enabled = blockscout_enabled_env not in ("false", "0", "no", "off")
     blockscout_api_key: str | None = os.getenv("BLOCKSCOUT_API_KEY") or None
-    moralis_api_key: str | None = os.getenv("MORALIS_API_KEY") or None
     fallback_failure_threshold = _get_env_int("FALLBACK_FAILURE_THRESHOLD", 3)
     fallback_cooldown_seconds = _get_env_float("FALLBACK_COOLDOWN_SECONDS", 300.0)
 
@@ -334,7 +333,6 @@ def load_config() -> BotConfig:
         blockscout_base_url=blockscout_base_url,
         blockscout_enabled=blockscout_enabled,
         blockscout_api_key=blockscout_api_key,
-        moralis_api_key=moralis_api_key,
         fallback_failure_threshold=fallback_failure_threshold,
         fallback_cooldown_seconds=fallback_cooldown_seconds,
         rate_limit_max_calls=rate_limit_max_calls,

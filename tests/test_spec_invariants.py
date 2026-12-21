@@ -51,6 +51,14 @@ def test_required_env_and_botconfig_defaults():
     assert usdc.contract_address == "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
 
 
+def test_legacy_moralis_key_does_not_enable_provider(monkeypatch):
+    monkeypatch.setattr("usdt_monitor_bot.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("ETHERSCAN_API_KEY", "k")
+    monkeypatch.setenv("MORALIS_API_KEY", "legacy-key")
+    assert load_config().moralis_api_key is None
+
+
 def test_spam_env_keys_cover_numeric_detector_defaults():
     defaults = SpamDetector._default_config()
     mapped = {key for _, key in (*SPAM_FLOAT_ENV_KEYS, *SPAM_INT_ENV_KEYS)}

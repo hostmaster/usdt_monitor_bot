@@ -9,7 +9,6 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Missing Telegram token}
       ETHERSCAN_API_KEY: ${ETHERSCAN_API_KEY:?Missing Etherscan key}
       BLOCKSCOUT_API_KEY: ${BLOCKSCOUT_API_KEY:-}
-      MORALIS_API_KEY: ${MORALIS_API_KEY:-}
     volumes:
       - usdt_monitor_data:/app/data
     restart: unless-stopped
