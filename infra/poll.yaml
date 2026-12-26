@@ -1,0 +1,15 @@
+- deployments:
+  - compose_files:
+    - docker-compose.yml
+    env_files:
+    - /config/providers.enc.env
+    - secrets.enc.env
+    - release.env
+    environment:
+      PULL_POLICY: always
+    name: tracker
+    remove_orphans: false
+    timeout: 10m
+  interval: 180
+  reference: deploy
+  url: https://github.com/hostmaster/usdt_monitor_bot.git

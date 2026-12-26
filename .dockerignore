@@ -15,6 +15,7 @@ venv/
 env/
 
 # Python cache files
+.cache/
 __pycache__/
 *.pyc
 *.pyo
@@ -31,3 +32,6 @@ secrets.enc.env
 *~
 *.bak
 Thumbs.db
+
+# Host configuration and local inventory
+infra/

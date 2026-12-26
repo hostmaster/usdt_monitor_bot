@@ -1,0 +1,54 @@
+---
+- name: Require one deployment with ordered provider, bot and release files
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname is match('^[a-zA-Z0-9_-]+$')
+      - desired_poll | length == 1
+      - job.deployments | length == 1
+      - deployment.env_files | length == 3
+      - provider_target is abs
+      - deployment.env_files[1:] == ['secrets.enc.env', 'release.env']
+
+- name: Pin all release lookups to the same Git commit
+  ansible.builtin.set_fact:
+    revision: "{{ lookup('pipe', 'git rev-parse --verify ' ~ (('refs/remotes/origin/' ~ job.reference) | quote)) }}"
+
+- name: Load the pinned release metadata
+  ansible.builtin.set_fact:
+    release_tag: "{{ lookup('pipe', 'git show ' ~ revision ~ ':release.env') | regex_replace('^RELEASE_TAG=', '') }}"
+    release_secrets: "{{ lookup('pipe', 'git show ' ~ revision ~ ':secrets.enc.env') }}"
+    recipients: "{{ config.creation_rules[0].age.split(',') | map('trim') | list }}"
+  vars:
+    config: "{{ lookup('pipe', 'git show ' ~ revision ~ ':.sops.yaml') | from_yaml }}"
+  no_log: true
+
+- name: Discover the existing Doco-CD configuration
+  block:
+    - name: Read effective Compose settings
+      ansible.builtin.command:
+        chdir: "{{ directory }}"
+        argv: [docker, compose, config, --format, json]
+      register: compose
+      check_mode: false
+      changed_when: false
+
+    - name: Require read-only file mounts and file-based polling
+      ansible.builtin.set_fact:
+        poll_target: "{{ targets.POLL_CONFIG_FILE }}"
+        key_target: "{{ targets.SOPS_AGE_KEY_FILE }}"
+        provider_path: "{{ sources[provider_target] }}"
+      failed_when: >-
+        (targets.POLL_CONFIG | default('') | length > 0) or
+        sources[poll_target] != poll_path or sources[key_target] != key_path
+      vars:
+        service: "{{ (compose.stdout | from_json).services[doco_service] }}"
+        targets: "{{ service.environment }}"
+        binds: >-
+          {{ service.volumes | selectattr('type', 'equalto', 'bind')
+             | selectattr('read_only', 'defined') | selectattr('read_only') | list }}
+        sources: "{{ dict(binds | map(attribute='target') | zip(binds | map(attribute='source'))) }}"
+  always:
+    - name: Discard raw Compose settings
+      ansible.builtin.set_fact:
+        compose: {}
+  no_log: true
