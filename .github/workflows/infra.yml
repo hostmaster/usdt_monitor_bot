@@ -1,0 +1,42 @@
+---
+name: Infrastructure
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - "Taskfile.yml"
+      - ".github/workflows/infra.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - "Taskfile.yml"
+      - ".github/workflows/infra.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  ansible:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Reject tracked inventory and deployment keys
+        run: |
+          if [[ -n "$(git ls-files -- infra/inventory.yml infra/keys/ 'infra/*.key' 'infra/*.keys' infra/keys.txt)" ]]; then
+            echo "::error::Keep Ansible inventory and deployment keys outside Git"
+            exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Check playbook syntax without a production inventory
+        run: >-
+          uvx --python 3.12 --from ansible-core==2.21.7 --with ansible==14.7.0
+          ansible-playbook -i 'doco_servers,' infra/playbook.yml --syntax-check

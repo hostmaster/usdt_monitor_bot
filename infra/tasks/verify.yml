@@ -1,0 +1,59 @@
+---
+- name: Find the running Doco-CD service
+  ansible.builtin.command:
+    chdir: "{{ directory }}"
+    argv: [docker, compose, ps, --status, running, -q, "{{ doco_service }}"]
+  register: doco
+  failed_when: doco.rc != 0 or doco.stdout_lines | length != 1
+  check_mode: false
+  changed_when: false
+
+- name: Verify the running release
+  when: verify_live
+  check_mode: false
+  block:
+    - name: Require exactly one running bot
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - -q
+          - --filter
+          - "label=com.docker.compose.project={{ deployment.name }}"
+          - --filter
+          - "label=com.docker.compose.service={{ bot_service }}"
+      register: bot
+      failed_when: bot.rc != 0 or bot.stdout_lines | length != 1
+      changed_when: false
+
+    - name: Read live container settings privately
+      ansible.builtin.command:
+        argv: [docker, inspect, "{{ doco.stdout }}", "{{ bot.stdout }}"]
+      register: inspection
+      changed_when: false
+      no_log: true
+
+    - name: Compare mounts, release, health and credential fingerprints
+      ansible.builtin.assert:
+        that:
+          - "'POLL_CONFIG_FILE=' ~ poll_target in controller.Config.Env"
+          - "'SOPS_AGE_KEY_FILE=' ~ key_target in controller.Config.Env"
+          - live[poll_target] == poll_path
+          - live[key_target] == key_path
+          - live[provider_target] == provider_path
+          - tracker.Config.Image == bot_image ~ ':' ~ release_tag
+          - tracker.State.Health.Status == 'healthy'
+          - expected_credentials | difference(actual_credentials) | length == 0
+      vars:
+        containers: "{{ inspection.stdout | from_json }}"
+        controller: "{{ containers | first }}"
+        tracker: "{{ containers | last }}"
+        mounts: "{{ controller.Mounts | rejectattr('RW') | list }}"
+        live: "{{ dict(mounts | map(attribute='Destination') | zip(mounts | map(attribute='Source'))) }}"
+        actual_credentials: "{{ tracker.Config.Env | map('hash', 'sha256') | list }}"
+      no_log: true
+  always:
+    - name: Discard container environment data
+      ansible.builtin.set_fact:
+        inspection: {}
+      no_log: true

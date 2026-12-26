@@ -95,9 +95,16 @@ branch atomically. That branch contains `release.env`, which pins the
 image in `docker-compose.yml`. Allow Actions to write packages,
 release tags and the deploy branch. Keep manual changes on main.
 
+The [Ansible playbook](../../infra/README.md) checks the existing read-only
+age key and poll file mounts and manages the polling entry in step 4.
+Complete the backup and cutover checks in step 3 before applying it.
+
 1. The repository contains [SOPS](https://doco.cd/latest/Advanced/Encryption/)
-   ciphertext in `secrets.enc.env` and the public age recipient in
-   `.sops.yaml`. To rotate credentials from a local bot-only `.env`, run
+   ciphertext in `secrets.enc.env` and both public age recipients in
+   `.sops.yaml`. Keep the local identity in your user-level SOPS setup and
+   the deployment identity encrypted locally as described in the
+   [Ansible guide](../../infra/README.md). To rotate credentials from a local
+   bot-only `.env`, run
 
    ```sh
    sops encrypt --filename-override secrets.enc.env --input-type dotenv \
@@ -108,7 +115,7 @@ release tags and the deploy branch. Keep manual changes on main.
 
    Keep the private key and plaintext outside Git. Production Compose
    passes the two required keys and the optional Blockscout key.
-2. Mount the matching private key read-only into Doco-CD and set
+2. Mount the existing deployment private key read-only into Doco-CD and set
    `SOPS_AGE_KEY_FILE=/run/secrets/sops_age_key` to its container path.
    Give Doco-CD read access to the repository and GHCR image if private.
 3. Before migration, confirm the existing volume is `tracker_usdt_monitor_data`

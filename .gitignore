@@ -175,3 +175,10 @@ cython_debug/
 .env
 
 .claude
+
+# Local Ansible targets and private keys
+/infra/inventory.yml
+/infra/*.key
+/infra/keys.txt
+/infra/keys/
+/infra/*.keys

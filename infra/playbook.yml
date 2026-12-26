@@ -1,0 +1,60 @@
+---
+- name: Manage Doco-CD and verify the tracker release
+  hosts: doco_servers
+  become: false
+  gather_subset: ['!all', '!min', user]
+  serial: 1
+  tags: [verify]
+  vars:
+    verify_live: "{{ 'verify' in ansible_run_tags }}"
+    directory: "{{ doco_dir | regex_replace('^~', ansible_facts.user_dir) | regex_replace('/+$', '') }}"
+    poll_path: "{{ poll_file | regex_replace('^~', ansible_facts.user_dir) }}"
+    key_path: "{{ ansible_facts.user_dir }}/.config/sops/age/doco-cd.keys"
+    desired_poll: "{{ lookup('file', playbook_dir ~ '/poll.yaml') | from_yaml }}"
+    job: "{{ desired_poll | first }}"
+    deployment: "{{ job.deployments | first }}"
+    provider_target: "{{ deployment.env_files | first }}"
+    bot_service: telegram-bot
+    bot_image: ghcr.io/hostmaster/usdt_monitor_bot
+    credential_names: [TELEGRAM_BOT_TOKEN, ETHERSCAN_API_KEY, BLOCKSCOUT_API_KEY]
+    protected:
+      key_dir: {path: "{{ key_path | dirname }}", mode: '0700'}
+      key: {path: "{{ key_path }}", mode: '0600'}
+      polling: {path: "{{ poll_path }}", mode: '0600'}
+      providers: {path: "{{ provider_path }}", mode: '0600'}
+      compose: {path: "{{ directory }}/compose.yaml", mode: '0600'}
+
+  tasks:
+    - name: Discover mounts and pin release inputs
+      ansible.builtin.import_tasks: tasks/preflight.yml
+
+    - name: Check protected paths and poll ownership
+      ansible.builtin.import_tasks: tasks/permissions.yml
+
+    - name: Validate secrets and synchronize the deployment key
+      ansible.builtin.import_tasks: tasks/secrets.yml
+
+    - name: Manage the poll file
+      ansible.builtin.copy:
+        src: poll.yaml
+        dest: "{{ poll_path }}"
+        mode: '0600'
+      when: not verify_live
+      notify: Recreate Doco-CD
+      diff: false
+
+    - name: Apply pending changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check the service and optionally verify the deployed release
+      ansible.builtin.import_tasks: tasks/verify.yml
+
+  handlers:
+    - name: Recreate Doco-CD
+      community.docker.docker_compose_v2:
+        project_src: "{{ directory }}"
+        services: ["{{ doco_service }}"]
+        dependencies: false
+        recreate: always
+        wait: true
+      no_log: true

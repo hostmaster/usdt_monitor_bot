@@ -1,0 +1,64 @@
+---
+- name: Require distinct managed paths
+  ansible.builtin.assert:
+    that: protected.values() | map(attribute='path') | unique | length == protected | length
+
+- name: Inspect ownership and key checksum
+  ansible.builtin.stat:
+    path: "{{ item.value.path }}"
+    get_checksum: "{{ item.key == 'key' }}"
+    checksum_algorithm: sha256
+    get_mime: false
+    get_attributes: false
+  loop: "{{ protected | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: paths
+
+- name: Index file metadata by purpose
+  ansible.builtin.set_fact:
+    files: "{{ dict(paths.results | map(attribute='item.key') | zip(paths.results | map(attribute='stat'))) }}"
+
+- name: Reject links and unexpected owners and check modes during verification
+  ansible.builtin.assert:
+    that:
+      - >-
+        (not info.exists and not verify_live and item.key in ['key_dir', 'key', 'polling']) or
+        (info.exists and info.uid == ansible_facts.user_uid and
+         (info.isdir if item.key == 'key_dir' else info.isreg and info.nlink == 1))
+      - not verify_live or (info.mode == item.value.mode and info.gid == ansible_facts.user_gid)
+    quiet: true
+  vars:
+    info: "{{ files[item.key] }}"
+  loop: "{{ protected | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Read existing poll configuration
+  ansible.builtin.slurp:
+    src: "{{ poll_path }}"
+  when: files.polling.exists
+  register: current_poll_file
+  no_log: true
+
+- name: Refuse to overwrite unrelated poll jobs or deployments
+  ansible.builtin.assert:
+    that:
+      - current is sequence and current is not string and current is not mapping
+      - current | length <= 1
+      - not current or current[0].url == job.url
+      - not current or current[0].deployments | default([]) | map(attribute='name') | list in [[], [deployment.name]]
+      - not verify_live or current == desired_poll
+  vars:
+    current: "{{ current_poll_file.content | default('') | b64decode | from_yaml | default([], true) }}"
+
+- name: Enforce private permissions
+  ansible.builtin.file:
+    path: "{{ item.value.path }}"
+    state: "{{ 'directory' if item.key == 'key_dir' else 'file' }}"
+    mode: "{{ item.value.mode }}"
+    group: "{{ ansible_facts.user_gid }}"
+  loop: "{{ protected | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: not verify_live and (files[item.key].exists or item.key == 'key_dir')

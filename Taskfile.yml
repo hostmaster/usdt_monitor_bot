@@ -1,6 +1,7 @@
 version: "3"
 
 vars:
+  ANSIBLE: uvx --from ansible-core==2.21.7 --with ansible==14.7.0 ansible-playbook -i infra/inventory.yml infra/playbook.yml
   IMAGE: ghcr.io/hostmaster/usdt_monitor_bot
   TAG:
     sh: git rev-parse --short HEAD
@@ -42,3 +43,21 @@ tasks:
     cmds:
       - uv pip install --system -e ".[test,dev,security]"
       - pytest tests/ -v
+
+  infra:check:
+    desc: Preview Doco-CD server configuration changes
+    cmds:
+      - git fetch origin deploy
+      - '{{.ANSIBLE}} --check --diff'
+
+  infra:apply:
+    desc: Configure Doco-CD on the inventory hosts
+    cmds:
+      - git fetch origin deploy
+      - '{{.ANSIBLE}}'
+
+  infra:verify:
+    desc: Verify deployed image, health and encrypted credentials
+    cmds:
+      - git fetch origin deploy
+      - '{{.ANSIBLE}} --tags verify --check'
